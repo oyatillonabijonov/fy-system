@@ -11,8 +11,10 @@ const T = { mine: crypto.randomUUID(), later: crypto.randomUUID(), nodue: crypto
 let a = "", b = "", gone = ""
 
 type Task = { id: string; title: string; section: string | null; status: string; due_date: string | null; due_time: string | null
-  event: { id: string; name: string } | null; project: unknown; assigned_by: { id: string; name: string } | null
-  updated_at: string; completed_at: string | null; completed_by: { id: string; name: string } | null; last_comment: string | null; external_id: string | null; already_done?: boolean; already_existed?: boolean }
+  event: { id: string; name: string } | null; project: { id: string; name: string } | null
+  assignee: { id: string; name: string } | null; assigned_by: { id: string; name: string } | null
+  updated_at: string; updated_by: { id: string; name: string } | null
+  completed_at: string | null; completed_by: { id: string; name: string } | null; last_comment: string | null; external_id: string | null; already_done?: boolean; already_existed?: boolean }
 const call = async <D>(uid: string, name: string, args: object) => {
   const r = await callTool(asUser, uid, name, args)
   if (!r.ok) throw new Error(r.error)
@@ -160,6 +162,52 @@ test.skipIf(!testSql)("create_task refuses what the platform would: no title, a 
   expect((await testSql!`select count(*)::int as n from public.tasks`)[0]!.n).toBe(before)
 })
 
+test.skipIf(!testSql)("update_task: edits only given fields, handles home/due rules, records updated_by, returns my_tasks format", async () => {
+  const createdTask = await call<Task>(a, "create_task", {
+    title: "Boshlang'ich", due_date: "2031-08-01", due_time: "11:00", assignee_id: a, event_id: eventId, section: "Zal", comment: "izoh-1",
+  })
+
+  // Partial update: only title + section change, others stay intact, updated_by = b
+  const p1 = await call<Task>(b, "update_task", { task_id: createdTask.id, title: "  Yangilangan  ", section: "Marketing" })
+  expect(p1).toMatchObject({
+    id: createdTask.id, title: "Yangilangan", section: "Marketing",
+    due_date: "2031-08-01", due_time: "11:00",
+    event: { id: eventId, name: "Vazifa tadbiri" }, project: null,
+    last_comment: "izoh-1",
+  })
+  expect(p1.assignee!.id).toBe(a)
+  expect(p1.updated_by!.id).toBe(b)
+
+  // Move to project (automatically clears event_id) and reassign to b
+  const p2 = await call<Task>(a, "update_task", { task_id: createdTask.id, project_id: projectId, assignee_id: b })
+  expect(p2).toMatchObject({ event: null, project: { id: projectId }, section: "Marketing" })
+  expect(p2.assignee!.id).toBe(b)
+  expect(p2.updated_by!.id).toBe(a)
+
+  // Clear project_id & event_id -> Umumiy; clear due_date -> clears due_time too; clear section & assignee_id
+  const p3 = await call<Task>(b, "update_task", {
+    task_id: createdTask.id, event_id: null, project_id: null, due_date: null, section: null, assignee_id: null,
+  })
+  expect(p3).toMatchObject({ event: null, project: null, due_date: null, due_time: null, section: null, assignee: null })
+  expect(p3.updated_by!.id).toBe(b)
+
+  // Refusals: no fields, due_time without due_date, both homes, invalid ids, inactive user, unknown task
+  const bad = (uid: string, args: object) => callTool(asUser, uid, "update_task", args)
+  expect((await bad(a, { task_id: createdTask.id })).ok).toBe(false)
+  expect(await bad(a, { task_id: createdTask.id, due_time: "10:00" })).toEqual({ ok: false, error: "due_time faqat due_date bilan beriladi" })
+  expect(await bad(a, { task_id: createdTask.id, due_date: null, due_time: "10:00" })).toEqual({ ok: false, error: "due_time faqat due_date bilan beriladi" })
+  expect((await bad(a, { task_id: createdTask.id, event_id: eventId, project_id: projectId })).ok).toBe(false)
+  expect(await bad(a, { task_id: createdTask.id, assignee_id: gone })).toEqual({ ok: false, error: "Xodim topilmadi (assignee_id)" })
+  expect(await bad(a, { task_id: createdTask.id, event_id: crypto.randomUUID() })).toEqual({ ok: false, error: "Tadbir topilmadi (event_id)" })
+  expect(await bad(a, { task_id: createdTask.id, project_id: crypto.randomUUID() })).toEqual({ ok: false, error: "Loyiha topilmadi (project_id)" })
+  expect(await bad(a, { task_id: crypto.randomUUID(), title: "X" })).toEqual({ ok: false, error: "Vazifa topilmadi" })
+  expect((await bad(gone, { task_id: createdTask.id, title: "X" })).ok).toBe(false)
+
+  // Nothing changed on refusals
+  const after = await call<Task>(b, "update_task", { task_id: createdTask.id, due_date: "2031-09-01", due_time: "15:00" })
+  expect(after).toMatchObject({ title: "Yangilangan", due_date: "2031-09-01", due_time: "15:00" })
+})
+
 test("there is no tool that deletes a task", () => {
-  expect(TOOLS.filter((t) => /task/.test(t.name)).map((t) => t.name).sort()).toEqual(["complete_task", "copy_event_tasks", "create_task", "my_tasks", "reopen_task"])
+  expect(TOOLS.filter((t) => /task/.test(t.name)).map((t) => t.name).sort()).toEqual(["complete_task", "copy_event_tasks", "create_task", "my_tasks", "reopen_task", "update_task"])
 })

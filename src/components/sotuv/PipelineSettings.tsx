@@ -4,7 +4,7 @@ import { X, Trash, ArrowUp, ArrowDown, Plus, Copy, Check, Globe, TelegramLogo } 
 import { useDialog } from "@/hooks/useDialog"
 import { useMedia } from "@/hooks/useMedia"
 import { sheet, sheetMotion } from "@/components/ui/sheetStyles"
-import { useRenamePipeline, useDeletePipeline, useSaveStage, useDeleteStage, useSetPipelineEvent, useSetPipelineAutoAssign, useSetPipelineThreshold, usePipelineSellers, useSetPipelineSeller } from "@/hooks/useSotuv"
+import { useRenamePipeline, useDeletePipeline, useSaveStage, useDeleteStage, useSetPipelineEvent, useSetPipelineAutoAssign, useSetPipelineDefaultAssignee, useSetPipelineThreshold, usePipelineSellers, useSetPipelineSeller } from "@/hooks/useSotuv"
 import { useEvents } from "@/hooks/useEvents"
 import { formatDate } from "@/lib/format"
 import type { Pipeline, Stage } from "@/lib/supabase/queries/sotuv"
@@ -241,13 +241,15 @@ function LeadThreshold({ pipeline, onError }: { pipeline: Pipeline; onError: (e:
   )
 }
 
-/** 088: new form and call leads go to the ticked sellers in turn */
+/** 088/114: new form and call leads go to the ticked sellers in turn, else the default assignee */
 function LeadSharing({ pipeline, onError }: { pipeline: Pipeline; onError: (e: Error) => void }) {
   const { data: users = [] } = useUsers()
   const { data: ticked = [] } = usePipelineSellers(pipeline.id)
   const setOn = useSetPipelineAutoAssign()
   const setSeller = useSetPipelineSeller()
+  const setDefault = useSetPipelineDefaultAssignee()
   const sellers = users.filter((u) => ticked.includes(u.id) || (u.is_active && u.department === "sotuv"))
+  const staffList = users.filter((u) => u.is_active || u.id === pipeline.default_assignee_id)
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-sm font-medium text-ink-muted">Lidlarni taqsimlash</span>
@@ -267,8 +269,26 @@ function LeadSharing({ pipeline, onError }: { pipeline: Pipeline; onError: (e: E
             {!u.pbx_ext && <span className="shrink-0 text-sm text-ink-muted">ichki raqami yo'q</span>}
           </label>
         ))}
+        <div className="flex flex-col gap-1.5 p-3 border-t border-line">
+          <span className="text-base font-medium text-ink">Standart mas'ul</span>
+          <span className="text-sm text-ink-muted">
+            {pipeline.auto_assign && ticked.length > 0
+              ? "Navbat bilan taqsimlash yoqilgan — avval navbatdagi sotuvchi tanlanadi"
+              : "Saytdan, formadan va qo'ng'iroqdan tushgan yangi lidlar avtomatik biriktiriladi"}
+          </span>
+          <select value={pipeline.default_assignee_id ?? ""} aria-label="Standart mas'ul"
+            onChange={(e) => setDefault.mutate({ id: pipeline.id, userId: e.target.value || null }, { onError })}
+            className="w-full h-control-md px-3 rounded-control bg-surface border border-line text-base text-ink focus:outline-none focus:border-line-focus transition-colors">
+            <option value="">Belgilanmagan</option>
+            {staffList.map((u) => (
+              <option key={u.id} value={u.id}>{u.full_name}{u.is_active === false ? " (nofaol)" : ""}</option>
+            ))}
+          </select>
+        </div>
       </div>
-      {pipeline.auto_assign && ticked.length === 0 && <p className="px-1 text-sm text-danger-text">Sotuvchi belgilanmagan — lidlar mas'ulsiz qoladi</p>}
+      {pipeline.auto_assign && ticked.length === 0 && !pipeline.default_assignee_id && (
+        <p className="px-1 text-sm text-danger-text">Sotuvchi belgilanmagan — lidlar mas'ulsiz qoladi</p>
+      )}
     </div>
   )
 }

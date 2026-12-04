@@ -4,6 +4,7 @@ import type { AsUser, UserSql } from "./db"
 import { date, LABEL, limit, offset, tool, ToolError, uuid } from "./def"
 import type { Me, ToolDef, ToolResult } from "./def"
 import { EVENT_TOOLS } from "./events"
+import { LEAD_TOOLS } from "./leads"
 import { TASK_TOOLS } from "./tasks"
 
 export type { Me, ToolDef, ToolResult }
@@ -30,7 +31,7 @@ export const TOOLS: ToolDef[] = [
   tool({ name: "reference", title: "Pipelines, events and sellers", module: null, input: {},
     description: "Lookup lists for the other tools: voronkalar with their bosqichlar, tadbirlar, the active sellers (Sotuv department), every active staff member (staff: ids for a task's assignee) and the Vazifalar projects (projects). Events are the 200 most recent. Pipelines need the Sotuv bo'limi module: without it that list is an error marker, not an empty list.",
     run: async (tx, _a, me) => ({
-      pipelines: !me.isAdmin && !me.modules.includes("sotuv-crmn") ? { error: `«${LABEL["sotuv-crmn"]}» bo'limiga ruxsatingiz yo'q` } : await tx`select p.id, p.name, coalesce(json_agg(json_build_object('id', s.id, 'name', s.name, 'is_won', s.is_won, 'is_lost', s.is_lost) order by s.sort_order) filter (where s.id is not null), '[]'::json) as stages
+      pipelines: !me.isAdmin && !me.modules.includes("sotuv-crmn") ? { error: `«${LABEL["sotuv-crmn"]}» bo'limiga ruxsatingiz yo'q` } : await tx`select p.id, p.name, p.auto_assign, p.default_assignee_id, coalesce(json_agg(json_build_object('id', s.id, 'name', s.name, 'is_won', s.is_won, 'is_lost', s.is_lost) order by s.sort_order) filter (where s.id is not null), '[]'::json) as stages
         from public.crm_pipelines p left join public.crm_stages s on s.pipeline_id = p.id group by p.id order by p.sort_order, p.name`,
       events: await tx`select id, name, date from public.events order by date desc nulls last limit 200`,
       sellers: await tx`select id, full_name as name from public.profiles where department = 'sotuv' and is_active is distinct from false order by full_name`,
@@ -93,6 +94,7 @@ export const TOOLS: ToolDef[] = [
     description: `Per event in so'm: agreed, collected, debt, expense and cash profit (payments minus refunds minus expenses). ${Q}`,
     run: async (tx, a) => tx`select * from public.event_profit(${a.from ?? null}::date, ${a.to ?? null}::date, ${a.event_id ?? null}::uuid)` }),
   ...EVENT_TOOLS,
+  ...LEAD_TOOLS,
   ...TASK_TOOLS,
 ]
 
