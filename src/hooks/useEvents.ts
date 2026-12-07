@@ -5,6 +5,7 @@ import {
   getParticipants,
   getParticipantCounts,
   createEvent,
+  updateEvent,
   deleteEvent,
   deleteParticipant,
   reorderParticipants,
@@ -76,6 +77,16 @@ export function useCreateEvent() {
       qc.invalidateQueries({ queryKey: EVENTS_KEY })
       qc.invalidateQueries({ queryKey: EVENT_COUNTS_KEY })
     },
+  })
+}
+
+/** Put an event away by hand (is_active = false) or bring it back; a past event is archived anyway */
+export function useSetEventArchived() {
+  const qc = useQueryClient()
+  return useMutation({
+    meta: { success: (_d, v) => ((v as { archived: boolean }).archived ? "Tadbir arxivga o'tdi" : "Tadbir arxivdan chiqdi") },
+    mutationFn: ({ id, archived }: { id: string; archived: boolean }) => updateEvent(id, { is_active: !archived }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: EVENTS_KEY }),
   })
 }
 

@@ -4,7 +4,9 @@ import { CalendarBlank } from "@phosphor-icons/react"
 import { type Event } from "@/lib/supabase/queries/events"
 import { CreateEventDrawer } from "@/components/events/CreateEventDrawer"
 import { EventOverview } from "@/components/events/EventOverview"
-import { EventTabs, startOfToday, isActiveEvent } from "@/components/events/EventTabs"
+import { EventTabs } from "@/components/events/EventTabs"
+import { eventArchived } from "@/lib/archive"
+import { tashkentToday } from "@/lib/period"
 import { useEventTab, UMUMIY } from "@/hooks/useEventTab"
 import { useEvents, useDeleteEvent, EVENTS_KEY, EVENT_COUNTS_KEY } from "@/hooks/useEvents"
 import { EventCardSkeleton } from "@/components/ui/Skeleton"
@@ -22,8 +24,8 @@ export function EventsBoshqaruv() {
   // There is no "Umumiy" tab here: when the shared tab holds the sentinel (or a
   // deleted event), fall back to the nearest upcoming event.
   const firstActive = useMemo(() => {
-    const today = startOfToday()
-    const active = events.filter((e) => isActiveEvent(e, today))
+    const today = tashkentToday()
+    const active = events.filter((e) => !eventArchived(e, today))
     active.sort((x, y) => new Date(x.date ?? 0).getTime() - new Date(y.date ?? 0).getTime())
     return active[0] ?? events[0] ?? null
   }, [events])

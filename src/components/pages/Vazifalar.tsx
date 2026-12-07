@@ -10,6 +10,8 @@ import { useEventTasks, useMyTasks, useUpdateTask, useCopyEventTasks, useTaskCou
 import { confirmAction } from "@/lib/confirm"
 import type { Task, TaskStatus } from "@/lib/supabase/queries/tasks"
 import { tashkentToday } from "@/lib/period"
+import { eventArchived } from "@/lib/archive"
+import { ArchivePicker } from "@/components/ui/ArchivePicker"
 import { TaskCreate } from "@/components/vazifalar/TaskCreate"
 import { TaskPanel } from "@/components/vazifalar/TaskPanel"
 import { TaskKanban } from "@/components/vazifalar/TaskKanban"
@@ -58,7 +60,7 @@ function EventTasks() {
   // Default: the nearest event still ahead, else the latest one, else "Umumiy"
   const fallback = useMemo(() => {
     const dated = events.filter((e) => e.date).sort((a, b) => a.date!.localeCompare(b.date!))
-    return (dated.find((e) => (e.end_date ?? e.date)!.slice(0, 10) >= today) ?? dated[dated.length - 1])?.id ?? GENERAL
+    return (dated.find((e) => !eventArchived(e, today)) ?? dated[dated.length - 1])?.id ?? GENERAL
   }, [events, today])
   const { user } = useAuth()
   const { data: projects = [] } = useTaskProjects()
@@ -87,6 +89,9 @@ function EventTasks() {
     return [...events.filter((e) => !isPast(e)).sort((a, b) => d(a).localeCompare(d(b))), ...events.filter(isPast).sort((a, b) => d(b).localeCompare(d(a)))]
     // eslint-disable-next-line react-hooks/exhaustive-deps -- isPast only reads `today`
   }, [events, today])
+  // Past and put-away events leave the tab strip for one "Arxiv" list; the open one stays a tab
+  const tabs = ordered.filter((e) => !eventArchived(e, today) || e.id === selected)
+  const archive = ordered.filter((e) => eventArchived(e, today)).map((e) => ({ id: e.id, name: e.name, hint: e.date ? shortDate(e.date) : null }))
   // People who own tasks in this list — staff by id, outside people by name
   const owners = useMemo(() => {
     const m = new Map<string, { key: string; name: string; url?: string | null; outside: boolean }>()
@@ -119,7 +124,7 @@ function EventTasks() {
     return (
       <>
         <MobileEvent
-          events={ordered} projects={projects} selected={selected} onSelect={setEvent} counts={counts} isPast={isPast} today={today} generalId={GENERAL}
+          events={tabs} archive={archive} projects={projects} selected={selected} onSelect={setEvent} counts={counts} isPast={isPast} today={today} generalId={GENERAL}
           eventId={eventId} tasks={tasks} shown={shown} sections={sections} owners={owners} ownerFilter={ownerFilter} onOwnerFilter={setOwnerFilter}
           isLoading={isLoading} view={view} onView={setView}
           onOpen={(t) => setEditing({ task: t })} onAdd={(d) => setEditing({ task: null, ...d })} onCopy={() => setCopying(true)}
@@ -134,8 +139,9 @@ function EventTasks() {
   return (
     <div className="flex flex-col gap-4">
       {/* Scope: one tab per event (date + open count), "Umumiy" apart */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1 pb-0.5" role="tablist" aria-label="Tadbir">
-        {ordered.map((e) => (
+      <div className="flex items-center gap-1.5">
+      <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1 pb-0.5" role="tablist" aria-label="Tadbir">
+        {tabs.map((e) => (
           <ScopeTab key={e.id} active={selected === e.id} onClick={() => setEvent(e.id)} label={e.name}
             hint={e.date ? shortDate(e.date) : null} count={counts[e.id]?.open} past={isPast(e)} />
         ))}
@@ -149,6 +155,8 @@ function EventTasks() {
         </button>
         <span className="w-px h-6 bg-line mx-1.5 shrink-0" />
         <ScopeTab active={selected === GENERAL} onClick={() => setEvent(GENERAL)} label="Umumiy" icon count={counts[GENERAL]?.open} />
+      </div>
+        <ArchivePicker items={archive} selectedId={selected} onPick={setEvent} />
       </div>
 
       {/* Filters and actions */}

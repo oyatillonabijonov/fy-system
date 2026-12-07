@@ -5,7 +5,9 @@ import { Plus, Kanban, Rows, CheckSquare, GearSix, MagnifyingGlass, Funnel, Copy
 import { useAuth } from "@/context/AuthContext"
 import { isSeller } from "@/lib/supabase/queries/auth"
 import { usePipelines, useStages, useLeads, useCreatePipeline, useDuplicateLeads, SOTUV_KEY } from "@/hooks/useSotuv"
-import { subscribeLeads, sourceLabel, type Lead, type Stage } from "@/lib/supabase/queries/sotuv"
+import { subscribeLeads, sourceLabel, type Lead, type Pipeline, type Stage } from "@/lib/supabase/queries/sotuv"
+import { eventArchived } from "@/lib/archive"
+import { ArchivePicker } from "@/components/ui/ArchivePicker"
 import { dayEnd, dayStart, PERIOD_LABELS, periodRange, tashkentToday, type Period } from "@/lib/period"
 import { useEvents } from "@/hooks/useEvents"
 import { useMedia } from "@/hooks/useMedia"
@@ -41,9 +43,16 @@ export function Sotuv() {
   const view = (params.get("v") as View | null) ?? "kanban"
   const mobile = useMedia("(width < 64rem)")
   const { data: pipelines = [], isLoading } = usePipelines()
+  const { data: events = [] } = useEvents()
+  // 115: put away by hand, or its event is over → off the tab strip into one "Arxiv" list
+  const isArchived = (p: Pipeline) => p.archived || (!!p.event_id && events.some((e) => e.id === p.event_id && eventArchived(e, tashkentToday())))
+  const live = pipelines.filter((p) => !isArchived(p))
   const saved = (() => { try { return localStorage.getItem(LAST_PIPELINE) } catch { return null } })()
-  const wanted = params.get("p") ?? saved
-  const pipeline = pipelines.find((p) => p.id === wanted) ?? pipelines[0] ?? null
+  // the last voronka is remembered only while it's live; a link (?p=) opens an archived one too
+  const wanted = params.get("p") ?? (live.some((p) => p.id === saved) ? saved : null)
+  const pipeline = pipelines.find((p) => p.id === wanted) ?? live[0] ?? pipelines[0] ?? null
+  const tabs = pipeline && !live.includes(pipeline) ? [pipeline, ...live] : live
+  const archiveItems = pipelines.filter(isArchived).map((p) => ({ id: p.id, name: p.name }))
   const pid = pipeline?.id ?? null
   const { data: stages = [] } = useStages(pid)
   const { data: leads = [], isLoading: leadsLoading } = useLeads(pid)
@@ -55,7 +64,6 @@ export function Sotuv() {
   const [menu, setMenu] = useState(false)
   const { data: duplicates = [] } = useDuplicateLeads()
   const today = tashkentToday()
-  const { data: events = [] } = useEvents()
   const eventName = pipeline?.event_id ? events.find((e) => e.id === pipeline.event_id)?.name : undefined
 
   const set = (k: string, v: string | null) => setParams((cur) => { const n = new URLSearchParams(cur); if (v) n.set(k, v); else n.delete(k); return n }, { replace: true })
@@ -158,12 +166,13 @@ export function Sotuv() {
                 {periodSelect("absolute inset-0 opacity-0")}
               </label>
               <span className="w-px h-5 bg-line shrink-0" aria-hidden />
-              {pipelines.map((p) => (
+              {tabs.map((p) => (
                 <button key={p.id} role="tab" aria-selected={p.id === pid} onClick={() => pick(p.id)}
                   className={chip(p.id === pid)}>
                   {p.name}
                 </button>
               ))}
+              <ArchivePicker mobile items={archiveItems} selectedId={pid ?? ""} onPick={pick} chipClass={chip(false)} />
             </div>
             {period === "custom" && <div className="grid grid-cols-2 gap-2">{dateInputs(DATE_M)}</div>}
             <div className="flex items-center gap-2">
@@ -218,8 +227,9 @@ export function Sotuv() {
   return (
     <div className="flex flex-col gap-5 pb-10">
       {/* Voronkalar */}
-      <div role="tablist" aria-label="Voronkalar" className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        {pipelines.map((p) => (
+      <div className="flex items-center gap-1.5">
+      <div role="tablist" aria-label="Voronkalar" className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        {tabs.map((p) => (
           <button key={p.id} role="tab" aria-selected={p.id === pid} onClick={() => pick(p.id)}
             className={`shrink-0 h-9 px-4 rounded-full text-base font-medium transition-colors ${p.id === pid ? "bg-accent text-ink-on-accent" : "text-ink-muted hover:text-ink hover:bg-mute-ghost-hover"}`}>
             {p.name}
@@ -229,6 +239,8 @@ export function Sotuv() {
           <button onClick={newPipeline} aria-label="Yangi voronka" title="Yangi voronka"
             className="shrink-0 h-9 w-9 flex items-center justify-center rounded-full text-ink-muted hover:text-ink hover:bg-mute-ghost-hover transition-colors"><Plus size={16} /></button>
         )}
+      </div>
+        <ArchivePicker items={archiveItems} selectedId={pid ?? ""} onPick={pick} />
       </div>
 
       {/* Toolbar */}
