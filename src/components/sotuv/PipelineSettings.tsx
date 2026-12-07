@@ -4,7 +4,7 @@ import { X, Trash, ArrowUp, ArrowDown, Plus, Copy, Check, Globe, TelegramLogo } 
 import { useDialog } from "@/hooks/useDialog"
 import { useMedia } from "@/hooks/useMedia"
 import { sheet, sheetMotion } from "@/components/ui/sheetStyles"
-import { useRenamePipeline, useDeletePipeline, useSaveStage, useDeleteStage, useSetPipelineEvent, useSetPipelineAutoAssign, useSetPipelineDefaultAssignee, useSetPipelineThreshold, usePipelineSellers, useSetPipelineSeller } from "@/hooks/useSotuv"
+import { useRenamePipeline, useDeletePipeline, useSaveStage, useDeleteStage, useSetPipelineEvent, useSetPipelineAutoAssign, useSetPipelineArchived, useSetPipelineDefaultAssignee, useSetPipelineThreshold, usePipelineSellers, useSetPipelineSeller } from "@/hooks/useSotuv"
 import { useEvents } from "@/hooks/useEvents"
 import { formatDate } from "@/lib/format"
 import type { Pipeline, Stage } from "@/lib/supabase/queries/sotuv"
@@ -15,6 +15,8 @@ import { useLeadSources } from "@/hooks/useIntegrations"
 import { leadHookUrl } from "@/lib/supabase/queries/integrations"
 import { toast } from "@/lib/toast"
 import { useUsers } from "@/hooks/useUsers"
+import { eventArchived } from "@/lib/archive"
+import { tashkentToday } from "@/lib/period"
 import { Switch } from "@/components/ui/Switch"
 import { useTgTemplates } from "@/hooks/useTelegram"
 import { TgSchedules } from "@/components/telegram/TgSchedules"
@@ -35,7 +37,10 @@ export function PipelineSettings({ pipeline, stages, onClose, onDeleted }: {
   const save = useSaveStage()
   const delStage = useDeleteStage()
   const setEvent = useSetPipelineEvent()
+  const setArchived = useSetPipelineArchived()
   const { data: events = [] } = useEvents()
+  const ev = events.find((e) => e.id === pipeline.event_id)
+  const eventGone = !!ev && eventArchived(ev, tashkentToday())
   const [name, setName] = useState(pipeline.name)
   const [newStage, setNewStage] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -115,6 +120,18 @@ export function PipelineSettings({ pipeline, stages, onClose, onDeleted }: {
             <span className="text-sm font-medium text-ink-muted mt-4 mb-1">Yakuniy bosqichlar</span>
             {closed.map((s) => <StageRow key={s.id} stage={s} templates={templates} onSave={(p) => save.mutate({ ...s, ...p }, { onError })} />)}
           </div>
+
+          {/* 115: off the tab strip into the "Arxiv" list; a past event's voronka goes there by itself */}
+          <label className="flex items-center gap-3 p-3 rounded-control bg-surface-sunken cursor-pointer">
+            <span className="flex-1 min-w-0">
+              <span className="block text-base font-medium text-ink">Arxivda</span>
+              <span className="block text-sm text-ink-muted">
+                {eventGone ? "Tadbiri o'tgan — voronka o'zi arxivda turadi" : "Tablarda ko'rinmaydi, «Arxiv» ro'yxatida qoladi. Lidlar tushishda davom etadi"}
+              </span>
+            </span>
+            {!eventGone && <Switch on={pipeline.archived} label="Arxivda"
+              onChange={(on) => setArchived.mutate({ id: pipeline.id, archived: on }, { onError })} />}
+          </label>
 
           <button onClick={removePipeline} className="self-start flex items-center gap-1.5 h-control-md px-3 rounded-full text-base font-medium text-danger-text hover:bg-danger-soft transition-colors">
             <Trash size={16} />Voronkani o'chirish

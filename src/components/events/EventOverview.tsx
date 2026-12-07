@@ -14,9 +14,12 @@ import {
   Signpost,
   DotsThree,
   Phone,
+  Archive,
 } from "@phosphor-icons/react"
 import { type Event, type Participant } from "@/lib/supabase/queries/events"
-import { useParticipants, useDeleteParticipant } from "@/hooks/useEvents"
+import { useParticipants, useDeleteParticipant, useSetEventArchived } from "@/hooks/useEvents"
+import { eventArchived } from "@/lib/archive"
+import { tashkentToday } from "@/lib/period"
 import { useUsers } from "@/hooks/useUsers"
 import { EnrollParticipantModal } from "@/components/events/EnrollParticipantModal"
 import { StickerExportModal } from "@/components/events/StickerExportModal"
@@ -66,6 +69,16 @@ export function EventOverview({ event, onEdit, onDelete }: EventOverviewProps) {
       return
     }
     onDelete()
+  }
+
+  // Archive by hand only while the event is still ahead — a past one is in the archive by itself
+  const setArchived = useSetEventArchived()
+  const past = eventArchived({ ...event, is_active: true }, tashkentToday())
+  const archiveLabel = event.is_active === false ? "Arxivdan chiqarish" : "Arxivlash"
+  async function toggleArchive() {
+    const archived = event.is_active !== false
+    if (archived && event.show_in_app && !(await confirmAction({ title: "Arxivlash", message: "Tadbir FY ilovasidan ham olinadi. Davom etilsinmi?", confirmLabel: "Arxivlash" }))) return
+    setArchived.mutate({ id: event.id, archived })
   }
 
 
@@ -172,6 +185,11 @@ export function EventOverview({ event, onEdit, onDelete }: EventOverviewProps) {
               <button type="button" onClick={() => manage(onEdit)} className={menuRow}>
                 <span className={circle}><PencilSimple size={18} /></span>Tahrirlash
               </button>
+              {!past && (
+                <button type="button" disabled={setArchived.isPending} onClick={() => manage(() => void toggleArchive())} className={menuRow}>
+                  <span className={circle}><Archive size={18} /></span>{archiveLabel}
+                </button>
+              )}
               <button type="button" onClick={() => manage(handleDelete)} className={`${menuRow} text-danger-text`}>
                 <span className={`${circle} text-danger-text`}><Trash size={18} /></span>Tadbirni o'chirish
               </button>
@@ -225,6 +243,15 @@ export function EventOverview({ event, onEdit, onDelete }: EventOverviewProps) {
           >
             <PencilSimple size={16} /> Tahrirlash
           </button>
+          {!past && (
+            <button
+              onClick={() => void toggleArchive()}
+              disabled={setArchived.isPending}
+              className="flex items-center gap-1.5 px-3 h-control-md rounded-full whitespace-nowrap text-base font-medium text-ink bg-mute-soft hover:bg-mute-soft-hover transition-colors disabled:opacity-50"
+            >
+              <Archive size={16} /> {archiveLabel}
+            </button>
+          )}
           <button
             onClick={handleDelete}
             className="flex items-center gap-1.5 px-3 h-control-md rounded-full whitespace-nowrap text-base font-medium text-danger-text bg-danger-soft hover:bg-danger-soft-hover transition-colors"

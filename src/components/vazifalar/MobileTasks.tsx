@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react"
+import { ArchivePicker, type ArchiveItem } from "@/components/ui/ArchivePicker"
 import type { Icon } from "@phosphor-icons/react"
 import { Plus, Copy, Rows, Kanban, CaretDown, CheckCircle, DotsThree, Tray, FolderSimple, Paperclip, ChatCircle, Users, Check, CalendarBlank } from "@phosphor-icons/react"
 import { Sheet } from "@/components/ui/Sheet"
@@ -160,11 +161,11 @@ export function MobileMine({ tasks, isLoading, today, onOpen, onCreate }: { task
 // ─── Tadbirlar bo'yicha ─────────────────────────────────────────────────────
 
 export function MobileEvent({
-  events, projects, selected, onSelect, counts, isPast, today, generalId,
+  events, archive, projects, selected, onSelect, counts, isPast, today, generalId,
   eventId, tasks, shown, sections, owners, ownerFilter, onOwnerFilter, isLoading,
   view, onView, onOpen, onAdd, onCopy,
 }: {
-  events: EventOpt[]; projects: { id: string; name: string }[]; selected: string; onSelect: (id: string) => void; counts: Record<string, { open: number }>
+  events: EventOpt[]; archive: ArchiveItem[]; projects: { id: string; name: string }[]; selected: string; onSelect: (id: string) => void; counts: Record<string, { open: number }>
   isPast: (e: EventOpt) => boolean; today: string; generalId: string
   eventId: string | null; tasks: Task[]; shown: Task[]; sections: string[]; owners: OwnerOpt[]
   ownerFilter: string; onOwnerFilter: (key: string) => void; isLoading: boolean
@@ -191,7 +192,7 @@ export function MobileEvent({
 
   return (
     <div className="flex flex-col gap-4">
-      <EventStrip events={events} projects={projects} selected={selected} onSelect={onSelect} counts={counts} isPast={isPast} generalId={generalId} />
+      <EventStrip events={events} archive={archive} projects={projects} selected={selected} onSelect={onSelect} counts={counts} isPast={isPast} generalId={generalId} />
 
       {tasks.length > 0 && (
         <section className="rounded-surface bg-surface-sunken p-4">
@@ -338,8 +339,8 @@ function ActionRow({ icon: Ico, title, hint, onClick }: { icon: Icon; title: str
 }
 
 /** Chip strip: one chip per event (upcoming first), then projects (085), "Umumiy" last; the selected one scrolls into view */
-function EventStrip({ events, projects, selected, onSelect, counts, isPast, generalId }: {
-  events: EventOpt[]; projects: { id: string; name: string }[]; selected: string; onSelect: (id: string) => void; counts: Record<string, { open: number }>; isPast: (e: EventOpt) => boolean; generalId: string
+function EventStrip({ events, archive, projects, selected, onSelect, counts, isPast, generalId }: {
+  events: EventOpt[]; archive: ArchiveItem[]; projects: { id: string; name: string }[]; selected: string; onSelect: (id: string) => void; counts: Record<string, { open: number }>; isPast: (e: EventOpt) => boolean; generalId: string
 }) {
   const activeRef = useRef<HTMLButtonElement>(null)
   useEffect(() => { activeRef.current?.scrollIntoView({ inline: "center", block: "nearest" }) }, [selected, events.length])
@@ -357,6 +358,8 @@ function EventStrip({ events, projects, selected, onSelect, counts, isPast, gene
   return (
     <div role="tablist" aria-label="Tadbir" className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:-mx-6 sm:px-6">
       {events.map((e) => chip(e.id, e.name, counts[e.id]?.open, isPast(e), undefined))}
+      <ArchivePicker mobile items={archive} selectedId={selected} onPick={onSelect}
+        chipClass="shrink-0 h-9 px-3.5 rounded-full text-sm font-medium whitespace-nowrap flex items-center gap-1.5 bg-card text-ink-muted active:opacity-80" />
       {projects.map((p) => chip(p.id, p.name, counts[p.id]?.open, false, <FolderSimple size={16} />))}
       {chip(generalId, "Umumiy", counts[generalId]?.open, false, <Tray size={16} />)}
     </div>

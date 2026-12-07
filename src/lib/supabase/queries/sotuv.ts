@@ -8,7 +8,7 @@ const db = supabase as unknown as SupabaseClient
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export interface Pipeline { id: string; name: string; sort_order: number; event_id: string | null; auto_assign: boolean; lead_threshold: number; default_assignee_id: string | null }
+export interface Pipeline { id: string; name: string; sort_order: number; event_id: string | null; auto_assign: boolean; lead_threshold: number; default_assignee_id: string | null; archived: boolean }
 
 export interface Stage {
   id: string
@@ -108,7 +108,7 @@ export const sourceLabel = (s: string | null) => SOURCES.find((x) => x.id === s)
 // ─── Voronkalar / bosqichlar (admin edits; RLS enforces it) ────────────────
 
 export async function getPipelines(): Promise<Pipeline[]> {
-  const { data, error } = await db.from("crm_pipelines").select("id, name, sort_order, event_id, auto_assign, lead_threshold, default_assignee_id").order("sort_order").order("created_at")
+  const { data, error } = await db.from("crm_pipelines").select("id, name, sort_order, event_id, auto_assign, lead_threshold, default_assignee_id, archived").order("sort_order").order("created_at")
   if (error) throw error
   return data as Pipeline[]
 }
@@ -131,7 +131,7 @@ const DEFAULT_STAGES = [
 ]
 
 export async function createPipeline(name: string, sortOrder: number): Promise<Pipeline> {
-  const { data, error } = await db.from("crm_pipelines").insert({ name, sort_order: sortOrder }).select("id, name, sort_order, event_id, auto_assign, lead_threshold, default_assignee_id").single()
+  const { data, error } = await db.from("crm_pipelines").insert({ name, sort_order: sortOrder }).select("id, name, sort_order, event_id, auto_assign, lead_threshold, default_assignee_id, archived").single()
   if (error) throw error
   const p = data as Pipeline
   const { error: e2 } = await db.from("crm_stages").insert(DEFAULT_STAGES.map((s, i) => ({ ...s, pipeline_id: p.id, sort_order: i })))
@@ -158,6 +158,12 @@ export async function setPipelineThreshold(id: string, value: number): Promise<v
 
 export async function setPipelineAutoAssign(id: string, on: boolean): Promise<void> {
   const { error } = await db.from("crm_pipelines").update({ auto_assign: on }).eq("id", id)
+  if (error) throw error
+}
+
+/** 115: put a voronka away from the tab strip (leads keep landing in it) */
+export async function setPipelineArchived(id: string, archived: boolean): Promise<void> {
+  const { error } = await db.from("crm_pipelines").update({ archived }).eq("id", id)
   if (error) throw error
 }
 

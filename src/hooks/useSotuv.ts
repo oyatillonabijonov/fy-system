@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import {
   getPipelines, getStages, getLeads, getLead, createLead, updateLead, deleteLead,
   getNotes, getLeadCalls, getCalls, getCallsDay, getCallbacks, getMyNewLeads, getDuplicateLeads, mergeLeads, renameClient, addNote, deleteNote, getLeadTasks, getOpenTasks, addTask, updateTask, deleteTask,
-  createPipeline, renamePipeline, setPipelineEvent, setPipelineAutoAssign, setPipelineDefaultAssignee, setPipelineThreshold, getPipelineSellers, setPipelineSeller, deletePipeline, saveStage, deleteStage,
+  createPipeline, renamePipeline, setPipelineEvent, setPipelineAutoAssign, setPipelineArchived, setPipelineDefaultAssignee, setPipelineThreshold, getPipelineSellers, setPipelineSeller, deletePipeline, saveStage, deleteStage,
   type CallFilter, type Lead, type LeadDraft, type LeadPatch, type TaskDraft, type Stage,
 } from "@/lib/supabase/queries/sotuv"
 
@@ -39,7 +39,7 @@ export const useRenameClient = () => useSotuvMutation(({ id, name }: { id: strin
 export const useOpenTasks = () => useQuery({ queryKey: K.openTasks, queryFn: getOpenTasks, refetchOnMount: true })
 
 /** Any Sotuv write → refetch the whole section (small data, always consistent) */
-function useSotuvMutation<V, R = void>(fn: (v: V) => Promise<R>, success?: string) {
+function useSotuvMutation<V, R = void>(fn: (v: V) => Promise<R>, success?: string | ((data: unknown, vars: unknown) => string | null)) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: fn,
@@ -62,6 +62,8 @@ export const useRenamePipeline = () => useSotuvMutation(({ id, name }: { id: str
 export const useSetPipelineEvent = () => useSotuvMutation(({ id, eventId }: { id: string; eventId: string | null }) => setPipelineEvent(id, eventId), "Tadbir biriktirildi")
 export const useSetPipelineThreshold = () => useSotuvMutation(({ id, value }: { id: string; value: number }) => setPipelineThreshold(id, value), "Chegara saqlandi")
 export const useSetPipelineAutoAssign = () => useSotuvMutation(({ id, on }: { id: string; on: boolean }) => setPipelineAutoAssign(id, on))
+export const useSetPipelineArchived = () =>
+  useSotuvMutation(({ id, archived }: { id: string; archived: boolean }) => setPipelineArchived(id, archived), (_d, v) => ((v as { archived: boolean }).archived ? "Voronka arxivga o'tdi" : "Voronka arxivdan chiqdi"))
 export const useSetPipelineDefaultAssignee = () =>
   useSotuvMutation(({ id, userId }: { id: string; userId: string | null }) => setPipelineDefaultAssignee(id, userId), "Standart mas'ul saqlandi")
 export const usePipelineSellers = (pipelineId: string) =>
