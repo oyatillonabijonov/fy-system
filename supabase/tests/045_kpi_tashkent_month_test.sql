@@ -60,21 +60,27 @@ DO $$ BEGIN
   RAISE NOTICE 'PASS: yil almashuvi to''g''ri';
 END $$;
 
--- 113: a won bitim edited later (updated_at = now()) stays in the month it was won
-UPDATE public.crm_leads SET name = 'Chegara bitimi (keyin tahrirlandi)', price = 10000000 WHERE name = 'Chegara bitimi';
-DO $$ BEGIN
+-- 113: a won bitim edited later (updated_at = now()) stays in the month it was won.
+-- Checked as "this month's sum doesn't move", not "this month is 0": the fixtures above may fall in the
+-- month the test runs (they did in December 2026, which made the old check fail on its own).
+CREATE FUNCTION pg_temp.kpi_now() RETURNS numeric LANGUAGE sql AS $$
+  SELECT pg_temp.kpi(EXTRACT(YEAR FROM now() AT TIME ZONE 'Asia/Tashkent')::int, EXTRACT(MONTH FROM now() AT TIME ZONE 'Asia/Tashkent')::int) $$;
+DO $$
+DECLARE v_before numeric := pg_temp.kpi_now();
+BEGIN
+  UPDATE public.crm_leads SET name = 'Chegara bitimi (keyin tahrirlandi)', price = 10000000 WHERE name = 'Chegara bitimi';
   IF pg_temp.kpi(2026, 7) <> 15000000 THEN RAISE EXCEPTION 'FAILED: keyingi tahrir bitimni iyuldan olib ketdi — iyul=%', pg_temp.kpi(2026, 7); END IF;
-  IF pg_temp.kpi(EXTRACT(YEAR FROM now() AT TIME ZONE 'Asia/Tashkent')::int, EXTRACT(MONTH FROM now() AT TIME ZONE 'Asia/Tashkent')::int) <> 0 THEN
-    RAISE EXCEPTION 'FAILED: tahrirlangan bitim joriy oyga ko''chdi'; END IF;
+  IF pg_temp.kpi_now() <> v_before THEN RAISE EXCEPTION 'FAILED: tahrirlangan bitim joriy oyga ko''chdi (% → %)', v_before, pg_temp.kpi_now(); END IF;
   RAISE NOTICE 'PASS: keyingi tahrir yutilgan oyni o''zgartirmadi';
 END $$;
 
 -- An open bitim (not won) never counts
-INSERT INTO public.crm_leads (name, pipeline_id, stage_id, responsible_user_id, price)
-VALUES ('Ochiq', 'a4500000-0000-0000-0000-000000000001', 'b4500000-0000-0000-0000-000000000001', '45000000-0000-0000-0000-000000000001', 9000000);
-DO $$ BEGIN
-  IF pg_temp.kpi(EXTRACT(YEAR FROM now() AT TIME ZONE 'Asia/Tashkent')::int, EXTRACT(MONTH FROM now() AT TIME ZONE 'Asia/Tashkent')::int) <> 0 THEN
-    RAISE EXCEPTION 'FAILED: ochiq bitim KPI''ga tushdi'; END IF;
+DO $$
+DECLARE v_before numeric := pg_temp.kpi_now();
+BEGIN
+  INSERT INTO public.crm_leads (name, pipeline_id, stage_id, responsible_user_id, price)
+  VALUES ('Ochiq', 'a4500000-0000-0000-0000-000000000001', 'b4500000-0000-0000-0000-000000000001', '45000000-0000-0000-0000-000000000001', 9000000);
+  IF pg_temp.kpi_now() <> v_before THEN RAISE EXCEPTION 'FAILED: ochiq bitim KPI''ga tushdi'; END IF;
   RAISE NOTICE 'PASS: ochiq bitim hisoblanmadi';
 END $$;
 
