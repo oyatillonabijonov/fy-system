@@ -91,14 +91,12 @@ test.skipIf(!testSql)("complete_task: done, who and when recorded, gone from the
   expect((await row(T.mine)).completed_at).toEqual(first.completed_at)
 })
 
-test.skipIf(!testSql)("reopen_task: a done task is open again and nobody is recorded; only a done task can be reopened", async () => {
+test.skipIf(!testSql)("reopen_task: a done task is open again and nobody is recorded; an open task can't be reopened", async () => {
   const t = await call<Task>(b, "reopen_task", { task_id: T.mine })
   expect(t).toMatchObject({ id: T.mine, status: "todo", completed_at: null, completed_by: null })
   expect((await mine(a)).tasks.map((x) => x.id)).toContain(T.mine)
   const twice = await callTool(asUser, b, "reopen_task", { task_id: T.mine })
-  expect(twice).toEqual({ ok: false, error: "Bu vazifa bajarilgan deb belgilanmagan (holati: todo)" })
-  expect(await callTool(asUser, a, "reopen_task", { task_id: T.failed })).toMatchObject({ ok: false })
-  expect((await row(T.failed)).status).toBe("failed")
+  expect(twice).toEqual({ ok: false, error: "Bu vazifa yopilmagan — bajarilgan yoki bajarilmadi deb belgilanmagan (holati: todo)" })
 })
 
 test.skipIf(!testSql)("an unknown task is an error; a deactivated staff member changes nothing", async () => {
@@ -209,7 +207,7 @@ test.skipIf(!testSql)("update_task: edits only given fields, handles home/due ru
 })
 
 test("there is no tool that deletes a task", () => {
-  expect(TOOLS.filter((t) => /task/.test(t.name)).map((t) => t.name).sort()).toEqual(["complete_task", "copy_event_tasks", "create_task", "my_tasks", "reopen_task", "update_task"])
+  expect(TOOLS.filter((t) => /task/.test(t.name)).map((t) => t.name).sort()).toEqual(["complete_task", "copy_event_tasks", "create_task", "fail_task", "my_tasks", "reopen_task", "update_task"])
 })
 
 test.skipIf(!testSql)("several assignees (116): create with three, each one sees it, any of them closes it for all; update replaces the list", async () => {
@@ -237,4 +235,23 @@ test.skipIf(!testSql)("several assignees (116): create with three, each one sees
   expect(both.ok).toBe(false)
   const ghost = await callTool(asUser, a, "update_task", { task_id: made.id, assignee_ids: [a, gone] })
   expect(ghost).toEqual({ ok: false, error: "Xodim topilmadi (assignee_ids)" })
+})
+
+test.skipIf(!testSql)("fail_task: closed as failed with who and when, the reason saved as an Izoh; my_tasks status failed; reopen opens it again", async () => {
+  type Failed = Task & { already_failed: boolean }
+  const made = await call<Task>(a, "create_task", { title: "Muvaffaqiyatsiz bo'ladigan" })
+  const t = await call<Failed>(b, "fail_task", { task_id: made.id, reason: "Guruhda javob berishmadi" })
+  expect(t).toMatchObject({ status: "failed", already_failed: false, last_comment: "Bajarilmadi: Guruhda javob berishmadi" })
+  expect(t.completed_by!.id).toBe(b)
+  expect(t.completed_at).toBeTruthy()
+  expect((await mine(a, { status: "failed" })).tasks.map((x) => x.id)).toContain(made.id)
+  expect((await mine(a)).tasks.map((x) => x.id)).not.toContain(made.id)
+
+  const again = await call<Failed>(a, "fail_task", { task_id: made.id, reason: "yana" })   // a retry changes nothing
+  expect(again).toMatchObject({ already_failed: true, last_comment: "Bajarilmadi: Guruhda javob berishmadi" })
+  expect(again.completed_by!.id).toBe(b)
+
+  const open = await call<Task>(a, "reopen_task", { task_id: made.id })
+  expect(open).toMatchObject({ status: "todo", completed_at: null, completed_by: null })
+  expect(await callTool(asUser, a, "fail_task", { task_id: crypto.randomUUID() })).toEqual({ ok: false, error: "Vazifa topilmadi" })
 })
