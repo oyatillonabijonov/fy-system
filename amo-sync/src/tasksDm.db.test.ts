@@ -30,7 +30,6 @@ beforeAll(async () => {
   const [row] = await testSql<{ id: string }[]>`insert into public.tasks (title, assignee_id, created_by, due_date, due_time)
     values ('Uch kishilik vazifa', ${people[0]!}, ${boss}, ${t.slice(0, 10)}, ${t.slice(11, 16)}) returning id`
   task = row!.id
-  await testSql`select set_config('request.jwt.claim.sub', ${boss}, false)`
   await testSql`insert into public.task_assignees (task_id, staff_id) values (${task}, ${people[1]!}), (${task}, ${people[2]!})`
 })
 afterAll(async () => {
