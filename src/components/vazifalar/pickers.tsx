@@ -203,7 +203,9 @@ export function DuePicker({ date, time, today, onChange, tile, row, part = "both
 // ─── People, sections, events, status ───────────────────────────────────────
 
 export interface StaffOption { id: string; full_name: string; avatar_url: string | null }
-export type Owner = { assignee_id: string | null; assignee_name: string | null }
+/** Staff people (1–5, first one leads, 116) or one outside person by name — never both */
+export type Owner = { assignee_ids: string[]; assignee_name: string | null }
+export const MAX_ASSIGNEES = 5
 
 const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "").join("")
 export function PersonDot({ name, url, outside, size = 20 }: { name: string; url?: string | null; outside?: boolean; size?: number }) {
@@ -213,44 +215,85 @@ export function PersonDot({ name, url, outside, size = 20 }: { name: string; url
     : <span className={`rounded-full shrink-0 inline-flex items-center justify-center font-semibold text-ink ${outside ? "border border-dashed border-line bg-surface" : "bg-mute-soft"}`} style={box}>{initials(name)}</span>
 }
 
+/** Overlapping faces, Trello-style: up to 3, then "+N" */
+export function PeopleStack({ people, size = 20, ring = "ring-surface-raised" }: { people: { name: string; url?: string | null; outside?: boolean }[]; size?: number; ring?: string }) {
+  const shown = people.slice(0, 3)
+  return (
+    <span className="inline-flex items-center -space-x-1.5 shrink-0" title={people.map((p) => p.name).join(", ")}>
+      {shown.map((p, i) => <span key={i} className={`rounded-full ring-2 ${ring} inline-flex`}><PersonDot name={p.name} url={p.url} outside={p.outside} size={size} /></span>)}
+      {people.length > 3 && (
+        <span className={`rounded-full ring-2 ${ring} bg-mute-soft text-ink-muted font-semibold tabular-nums inline-flex items-center justify-center`}
+          style={{ width: size, height: size, fontSize: size * 0.4 }}>+{people.length - 3}</span>
+      )}
+    </span>
+  )
+}
+
+/** "Ali", "Ali, Vali", "Ali +2" */
+export const peopleLabel = (names: string[], first = false) =>
+  names.length === 0 ? null : names.length === 1 ? (first ? names[0].split(" ")[0] : names[0])
+    : names.length === 2 ? names.map((n) => n.split(" ")[0]).join(", ") : `${names[0].split(" ")[0]} +${names.length - 1}`
+
 export function OwnerPicker({ value, staff, onChange, tile, row }: { value: Owner; staff: StaffOption[]; onChange: (o: Owner) => void; tile?: boolean; row?: boolean }) {
   const [q, setQ] = useState("")
-  const person = staff.find((s) => s.id === value.assignee_id)
-  const name = person?.full_name ?? value.assignee_name
+  const picked = value.assignee_ids.map((id) => staff.find((s) => s.id === id)).filter((s): s is StaffOption => !!s)
+  const people = picked.length
+    ? picked.map((s) => ({ name: s.full_name, url: s.avatar_url }))
+    : value.assignee_name ? [{ name: value.assignee_name, outside: true }] : []
+  const names = people.map((p) => p.name)
+  const full = value.assignee_ids.length >= MAX_ASSIGNEES
   const shown = staff.filter((s) => s.full_name.toLowerCase().includes(q.trim().toLowerCase()))
-  const pick = (o: Owner, close: () => void) => { onChange(o); setQ(""); close() }
+  // a staff person toggles in or out and the list stays open; an outside person replaces everyone
+  const toggle = (id: string) => {
+    const on = value.assignee_ids.includes(id)
+    if (!on && full) return
+    onChange({ assignee_ids: on ? value.assignee_ids.filter((x) => x !== id) : [...value.assignee_ids, id], assignee_name: null })
+    setQ("")
+  }
+  const outside = (name: string, close: () => void) => { onChange({ assignee_ids: [], assignee_name: name }); setQ(""); close() }
+  const icon = people.length ? <PeopleStack people={people} size={row ? 24 : 20} /> : <UserCircle size={row ? 20 : 16} />
   return (
-    <Popover title="Mas'ul" trigger={(open, toggle) => row ? (
+    <Popover title="Mas'ullar" trigger={(open, toggleOpen) => row ? (
       <PropRow label="Mas'ul" icon={<UserCircle size={20} />}
-        value={name ? <><PersonDot name={name} url={person?.avatar_url} outside={!person} size={24} /><span>{name}</span></> : "Belgilanmagan"} empty={!name} active={open} onClick={toggle} />
+        value={people.length ? <>{icon}<span className="truncate">{peopleLabel(names)}</span></> : "Belgilanmagan"} empty={!people.length} active={open} onClick={toggleOpen} />
     ) : tile ? (
-      <Tile label="Mas'ul" icon={name ? <PersonDot name={name} url={person?.avatar_url} outside={!person} /> : <UserCircle size={16} />}
-        value={name ?? "Belgilanmagan"} empty={!name} active={open} onClick={toggle} />
+      <Tile label="Mas'ul" icon={icon} value={peopleLabel(names) ?? "Belgilanmagan"} empty={!people.length} active={open} onClick={toggleOpen} />
     ) : (
-      <Pill icon={name ? <PersonDot name={name} url={person?.avatar_url} outside={!person} /> : <UserCircle size={16} />}
-        label={name ? name.split(" ")[0] : "Mas'ul"} empty={!name} active={open} onClick={toggle} />
+      <Pill icon={icon} label={peopleLabel(names, true) ?? "Mas'ul"} empty={!people.length} active={open} onClick={toggleOpen} />
     )}>
       {(close) => (
         <div className="flex flex-col gap-1">
           <label className="flex items-center gap-2 h-9 max-sm:h-11 px-2.5 max-sm:px-3 rounded-item bg-surface-sunken">
             <MagnifyingGlass size={16} className="text-ink-muted" />
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ism yoki tashqi odam…"
-              onKeyDown={(e) => { if (e.key === "Enter" && q.trim()) { e.preventDefault(); pick(shown.length === 1 ? { assignee_id: shown[0].id, assignee_name: null } : { assignee_id: null, assignee_name: q.trim() }, close) } }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || !q.trim()) return
+                e.preventDefault()
+                if (shown.length === 1) toggle(shown[0].id); else outside(q.trim(), close)
+              }}
               className="flex-1 min-w-0 bg-transparent text-base max-sm:text-md text-ink placeholder:text-ink-faint focus:outline-none" />
           </label>
+          <p className="px-2.5 text-sm text-ink-muted">{full ? `Ko'pi bilan ${MAX_ASSIGNEES} ta mas'ul` : "Bir nechtasini tanlash mumkin"}</p>
           <div className="max-h-60 max-sm:max-h-none overflow-y-auto">
-            {shown.map((s) => (
-              <Option key={s.id} selected={s.id === value.assignee_id} onClick={() => pick({ assignee_id: s.id, assignee_name: null }, close)}>
-                <PersonDot name={s.full_name} url={s.avatar_url} />{s.full_name}
-              </Option>
-            ))}
+            {shown.map((s) => {
+              const on = value.assignee_ids.includes(s.id)
+              return (
+                <Option key={s.id} selected={on} onClick={() => toggle(s.id)}>
+                  <span className={`flex items-center gap-2 min-w-0 ${!on && full ? "opacity-40" : ""}`}><PersonDot name={s.full_name} url={s.avatar_url} /><span className="truncate">{s.full_name}</span></span>
+                </Option>
+              )
+            })}
             {q.trim() && !staff.some((s) => s.full_name.toLowerCase() === q.trim().toLowerCase()) && (
-              <Option onClick={() => pick({ assignee_id: null, assignee_name: q.trim() }, close)}>
+              <Option onClick={() => outside(q.trim(), close)}>
                 <PersonDot name={q} outside />Tashqi: <span className="font-medium">{q.trim()}</span>
               </Option>
             )}
           </div>
-          {name && <Option onClick={() => pick({ assignee_id: null, assignee_name: null }, close)}><X size={16} className="text-ink-muted" />Mas'ulni olib tashlash</Option>}
+          {people.length > 0 && (
+            <Option onClick={() => { onChange({ assignee_ids: [], assignee_name: null }); setQ(""); close() }}>
+              <X size={16} className="text-ink-muted" />Mas'ullarni olib tashlash
+            </Option>
+          )}
         </div>
       )}
     </Popover>

@@ -15,7 +15,7 @@ import { ArchivePicker } from "@/components/ui/ArchivePicker"
 import { TaskCreate } from "@/components/vazifalar/TaskCreate"
 import { TaskPanel } from "@/components/vazifalar/TaskPanel"
 import { TaskKanban } from "@/components/vazifalar/TaskKanban"
-import { StatusSelect, StatusMark, Owner, DueChip, CommentCount, AttachCount, SectionChip, sectionColor } from "@/components/vazifalar/taskUi"
+import { StatusSelect, StatusMark, Owner, ownerKeys, DueChip, CommentCount, AttachCount, SectionChip, sectionColor } from "@/components/vazifalar/taskUi"
 import { PersonDot } from "@/components/vazifalar/pickers"
 import { MobileTabs, MobileEvent, MobileMine, MobileCopy } from "@/components/vazifalar/MobileTasks"
 import { ModalShell, INPUT, LABEL } from "@/components/moliya/PaymentActionModals"
@@ -96,12 +96,12 @@ function EventTasks() {
   const owners = useMemo(() => {
     const m = new Map<string, { key: string; name: string; url?: string | null; outside: boolean }>()
     for (const t of tasks) {
-      if (t.assignee_id && t.assignee) m.set(t.assignee_id, { key: t.assignee_id, name: t.assignee.full_name, url: t.assignee.avatar_url, outside: false })
-      else if (t.assignee_name) m.set(`x:${t.assignee_name}`, { key: `x:${t.assignee_name}`, name: t.assignee_name, outside: true })
+      for (const a of t.assignees) m.set(a.id, { key: a.id, name: a.full_name, url: a.avatar_url, outside: false })
+      if (!t.assignees.length && t.assignee_name) m.set(`x:${t.assignee_name}`, { key: `x:${t.assignee_name}`, name: t.assignee_name, outside: true })
     }
     return [...m.values()]
   }, [tasks])
-  const shown = ownerFilter ? tasks.filter((t) => (t.assignee_id ?? `x:${t.assignee_name}`) === ownerFilter) : tasks
+  const shown = ownerFilter ? tasks.filter((t) => ownerKeys(t).includes(ownerFilter)) : tasks
   const sections = useMemo(() => [...new Set(tasks.map((t) => t.section).filter((s): s is string => !!s))], [tasks])
   const done = tasks.filter((t) => t.status === "done").length
   const nextSort = tasks.reduce((m, t) => Math.max(m, t.sort_order), 0) + 1

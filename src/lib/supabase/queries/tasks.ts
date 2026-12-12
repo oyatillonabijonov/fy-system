@@ -21,7 +21,7 @@ export interface Task {
   section: string | null         // bo'lim
   title: string
   status: TaskStatus
-  assignee_id: string | null     // staff owner…
+  assignee_id: string | null     // the first of the staff people (116)…
   assignee_name: string | null   // …or an outside person ("Hikmat aka")
   due_date: string | null        // YYYY-MM-DD
   due_time: string | null        // HH:MM:SS, Tashkent, only with due_date (067)
@@ -30,11 +30,14 @@ export interface Task {
   created_at: string
   completed_at: string | null
   assignee: { full_name: string; avatar_url: string | null } | null
+  assignees: Person[]            // every staff person on it, 1–5 (116), the first one first
   event: { name: string } | null
   project: { name: string } | null
   comments_count: number
   attachments_count: number      // yo'riqnoma (071)
 }
+
+export interface Person { id: string; full_name: string; avatar_url: string | null }
 
 export interface TaskComment {
   id: string
@@ -48,11 +51,22 @@ export type TaskDraft = Pick<Task, "event_id" | "project_id" | "section" | "titl
 
 const SELECT =
   "id, event_id, project_id, section, title, status, assignee_id, assignee_name, due_date, due_time, sort_order, created_by, created_at, completed_at, " +
-  "assignee:assignee_id(full_name, avatar_url), event:event_id(name), project:project_id(name), task_comments(count), task_attachments(count)"
+  "assignee:assignee_id(full_name, avatar_url), event:event_id(name), project:project_id(name), task_comments(count), task_attachments(count), " +
+  "task_assignees(staff_id, created_at, staff:staff_id(full_name, avatar_url))"
 
-type TaskRow = Omit<Task, "comments_count" | "attachments_count"> & { task_comments: { count: number }[]; task_attachments: { count: number }[] }
-const toTask = ({ task_comments, task_attachments, ...r }: TaskRow): Task =>
-  ({ ...r, comments_count: task_comments?.[0]?.count ?? 0, attachments_count: task_attachments?.[0]?.count ?? 0 })
+type AssigneeRow = { staff_id: string; created_at: string; staff: { full_name: string; avatar_url: string | null } | null }
+type TaskRow = Omit<Task, "comments_count" | "attachments_count" | "assignees"> & {
+  task_comments: { count: number }[]; task_attachments: { count: number }[]; task_assignees: AssigneeRow[] | null
+}
+const toTask = ({ task_comments, task_attachments, task_assignees, ...r }: TaskRow): Task => ({
+  ...r,
+  comments_count: task_comments?.[0]?.count ?? 0,
+  attachments_count: task_attachments?.[0]?.count ?? 0,
+  // the first person (tasks.assignee_id) leads, the rest in the order they were added
+  assignees: [...(task_assignees ?? [])]
+    .sort((a, b) => Number(b.staff_id === r.assignee_id) - Number(a.staff_id === r.assignee_id) || a.created_at.localeCompare(b.created_at))
+    .map((a) => ({ id: a.staff_id, full_name: a.staff?.full_name ?? "", avatar_url: a.staff?.avatar_url ?? null })),
+})
 
 /** Tasks of one event, one project, or the general ones (both null) */
 export async function getEventTasks(eventId: string | null, projectId: string | null = null): Promise<Task[]> {
@@ -77,12 +91,17 @@ export async function getTaskCounts(): Promise<Record<string, { total: number; o
   return out
 }
 
-/** Open tasks of one person across all events ("Mening vazifalarim") */
+/** Open tasks of one person across all events ("Mening vazifalarim") — every task they are one of the people on */
 export async function getMyTasks(userId: string): Promise<Task[]> {
+  const { data: mine, error: e1 } = await db.from("task_assignees").select("task_id").eq("staff_id", userId)
+  if (e1) throw e1
+  const ids = (mine ?? []).map((r: { task_id: string }) => r.task_id)
+  if (!ids.length) return []
+  // ponytail: one id list in the URL; a view or RPC once one person holds thousands of tasks
   const { data, error } = await db
     .from("tasks")
     .select(SELECT)
-    .eq("assignee_id", userId)
+    .in("id", ids)
     .in("status", ["todo", "in_progress"])
     .order("due_date", { ascending: true, nullsFirst: false })
     .order("due_time", { ascending: true, nullsFirst: false })
@@ -112,9 +131,17 @@ export async function deleteTaskProject(id: string): Promise<void> {
   if (!data?.length) throw new Error("Loyihani faqat administrator o'chira oladi")
 }
 
-export async function createTask(draft: TaskDraft & { sort_order: number }): Promise<void> {
-  const { error } = await db.from("tasks").insert(draft)
+/** assignee_ids: the staff people, first one first (the first goes in assignee_id, the rest through 116's RPC) */
+export async function createTask({ assignee_ids, ...draft }: Omit<TaskDraft, "assignee_id"> & { sort_order: number; assignee_ids: string[] }): Promise<void> {
+  const { data, error } = await db.from("tasks").insert({ ...draft, assignee_id: assignee_ids[0] ?? null }).select("id").single()
   if (error) throw error
+  if (assignee_ids.length > 1) await setTaskAssignees((data as { id: string }).id, assignee_ids)
+}
+
+/** Replace a task's staff people (116): 0–5, the first one leads */
+export async function setTaskAssignees(id: string, ids: string[]): Promise<void> {
+  const { error } = await db.rpc("set_task_assignees", { p_task: id, p_staff: ids })
+  if (error) throw error.message.includes("task_assignees_max") ? new Error("Ko'pi bilan 5 ta mas'ul") : error
 }
 
 export async function updateTask(id: string, patch: Partial<TaskDraft>): Promise<void> {

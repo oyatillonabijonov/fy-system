@@ -8,6 +8,7 @@ import {
   getTaskCounts,
   getMyTasks,
   createTask,
+  setTaskAssignees,
   updateTask,
   deleteTask,
   copyEventTasks,
@@ -71,7 +72,8 @@ function useTaskMutation<V>(fn: (v: V) => Promise<unknown>, success?: (data: unk
 
 export const useCreateTaskProject = () => useTaskMutation((name: string) => createTaskProject(name), () => "Loyiha ochildi", true)
 export const useDeleteTaskProject = () => useTaskMutation((id: string) => deleteTaskProject(id), () => "Loyiha o'chirildi")
-export const useCreateTask = () => useTaskMutation((d: TaskDraft & { sort_order: number }) => createTask(d), () => "Vazifa qo'shildi", true)
+export const useCreateTask = () => useTaskMutation((d: Parameters<typeof createTask>[0]) => createTask(d), () => "Vazifa qo'shildi", true)
+export const useSetTaskAssignees = () => useTaskMutation((v: { id: string; ids: string[] }) => setTaskAssignees(v.id, v.ids))
 export const useDeleteTask = () => useTaskMutation((id: string) => deleteTask(id), () => "Vazifa o'chirildi", true)
 export const useCopyEventTasks = () => useTaskMutation((v: { from: string; to: string }) => copyEventTasks(v.from, v.to), (n) => `${n} ta vazifa ko'chirildi`, true)
 export const useTaskAttachments = (taskId: string) =>
