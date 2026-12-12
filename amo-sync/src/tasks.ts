@@ -15,6 +15,11 @@
 // .task_reminders, migration 070). A group tied to a project (085, e.g. Podcast)
 // hears only about that project's tasks; the others hear everything. Off until
 // TELEGRAM_BOT_TOKEN is set.
+//
+// Several people on a task (116): the morning report lists a task under each of them, a reminder @mentions all
+// of them, and everyone who pressed Start in the bot's private chat (profiles.telegram_chat_id) also gets the
+// reminder there — plus a "you have a new task" message once per person (task_assignees.dm_sent_at), with a
+// "✅ Bajarildi" button (taskbot.ts, callback td:<task id>) that closes the task for everyone.
 
 import type { Sql } from "postgres"
 
@@ -29,7 +34,7 @@ export interface EventStat {
   done: number; in_progress: number; todo: number; failed: number
 }
 export interface DoneRow { title: string; owner: string | null; telegram: string | null }
-export interface DueRow { title: string; due: string; time?: string | null; owner: string | null; telegram: string | null }
+export interface DueRow { id?: string; title: string; due: string; time?: string | null; owner: string | null; telegram: string | null }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 const MONTHS = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentyabr", "oktyabr", "noyabr", "dekabr"]
@@ -51,7 +56,8 @@ function tashkentNow(): { day: string; hour: number; minute: number } {
 const SOON_MIN = 60   // "muddatga oz qoldi" — this long before the due time
 
 export type ReminderKind = "soon" | "due" | "late"
-export interface ReminderRow { id: string; title: string; due: string; time: string; owner: string | null; telegram: string | null; event: string | null; section: string | null; project_id?: string | null }
+export interface Person { owner: string | null; telegram: string | null; chat?: string | null }
+export interface ReminderRow { id: string; title: string; due: string; time: string; owner: string | null; telegram: string | null; event: string | null; section: string | null; project_id?: string | null; people?: Person[] }
 
 /** Which reminder a task is due for right now (day + minute of day, Tashkent), with its once-only key */
 export function reminderFor(day: string, minute: number, due: string, time: string): { kind: ReminderKind; key: string } | null {
@@ -78,7 +84,7 @@ export function buildReminders(day: string, items: { row: ReminderRow; kind: Rem
       const late = days(r.due, day)
       const when = kind === "late" ? `${dayLabel(r.due)} ${at} · ${late} kun kechikdi` : `${r.due === day ? "bugun" : dayLabel(r.due)} ${at}`
       const where = r.event ? `\n${esc(r.event)}${r.section ? ` › ${esc(r.section)}` : ""}` : ""
-      out.push(`<blockquote>${who(r)}\n${esc(r.title)} · ${when}${where}</blockquote>`)
+      out.push(`<blockquote>${r.people?.length ? r.people.map(who).join(", ") : who(r)}\n${esc(r.title)} · ${when}${where}</blockquote>`)
     }
   }
   return out.join("\n")
@@ -112,7 +118,7 @@ export function buildDigest(today: string, events: EventStat[], yesterday: DoneR
       const at = r.time ? ` ${r.time.slice(0, 5)}` : ""
       return late > 0 ? `🔴 ${esc(r.title)} · ${late} kun kechikdi` : late === 0 ? `🟡 ${esc(r.title)} · bugun${at}` : `🔵 ${esc(r.title)} · ertaga${at}`
     }
-    blocks.push(`<b>Bugun e'tibor (${due.length})</b>`)
+    blocks.push(`<b>Bugun e'tibor (${new Set(due.map((r) => r.id ?? r)).size})</b>`)
     for (const [name, list] of byOwner) blocks.push(`<blockquote>${name}\n${list.map(line).join("\n")}</blockquote>`)
   } else {
     blocks.push("👌 Bugun va ertaga muddati tugaydigan vazifa yo'q")
@@ -144,11 +150,16 @@ async function groupsBy(sql: Sql, role: "task_digest" | "task_reminders"): Promi
   return out
 }
 
-async function send(chat: string, text: string): Promise<void> {
+type Button = { text: string; callback_data?: string; url?: string }
+const APP_URL = "https://app.fikryetakchilari.uz/vazifalar"
+/** The private message's buttons: close it for everyone, or open the list */
+const taskButtons = (id: string): Button[][] => [[{ text: "✅ Bajarildi", callback_data: `td:${id}` }, { text: "Ochish", url: `${APP_URL}?tab=mine` }]]
+
+async function send(chat: string, text: string, buttons?: Button[][]): Promise<void> {
   const res = await fetch(`https://api.telegram.org/bot${TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chat, text, parse_mode: "HTML", disable_web_page_preview: true }),
+    body: JSON.stringify({ chat_id: chat, text, parse_mode: "HTML", disable_web_page_preview: true, ...(buttons ? { reply_markup: { inline_keyboard: buttons } } : {}) }),
   })
   if (!res.ok) throw new Error(`Telegram ${res.status}: ${(await res.text()).slice(0, 200)}`)
 }
@@ -199,9 +210,9 @@ async function taskDigest(sql: Sql): Promise<void> {
           and (${scope}::uuid is null or t.project_id = ${scope}::uuid)
         order by t.completed_at`
       const due = await sql<DueRow[]>`
-        select t.title, t.due_date::text as due, t.due_time::text as time, coalesce(p.full_name, t.assignee_name) as owner,
+        select t.id, t.title, t.due_date::text as due, t.due_time::text as time, coalesce(p.full_name, t.assignee_name) as owner,
                nullif(btrim(p.telegram), '') as telegram
-        from tasks t left join profiles p on p.id = t.assignee_id
+        from tasks t left join task_assignees a on a.task_id = t.id left join profiles p on p.id = a.staff_id
         where t.status in ('todo', 'in_progress') and t.due_date <= ${day}::date + 1
           and (${scope}::uuid is null or t.project_id = ${scope}::uuid)
         order by owner nulls last, t.due_date, t.due_time nulls last, t.sort_order`
@@ -221,21 +232,24 @@ async function taskDigest(sql: Sql): Promise<void> {
 
 let reminding = false
 
-async function taskReminders(sql: Sql): Promise<void> {
+export async function taskReminders(sql: Sql): Promise<void> {
   if (reminding) return
   reminding = true
   try {
     const groups = await groupsBy(sql, "task_reminders")
-    if (!groups.size) return
     const { day, minute } = tashkentNow()
     const rows = await sql<ReminderRow[]>`
       select t.id, t.title, t.due_date::text as due, t.due_time::text as time,
              coalesce(p.full_name, t.assignee_name) as owner, nullif(btrim(p.telegram), '') as telegram,
-             coalesce(e.name, pr.name) as event, t.section, t.project_id
+             coalesce(e.name, pr.name) as event, t.section, t.project_id,
+             coalesce((select json_agg(json_build_object('owner', q.full_name, 'telegram', nullif(btrim(q.telegram), ''), 'chat', q.telegram_chat_id::text)
+                                order by a.staff_id = t.assignee_id desc, a.created_at)
+                       from task_assignees a join profiles q on q.id = a.staff_id where a.task_id = t.id), '[]') as people
       from tasks t left join profiles p on p.id = t.assignee_id left join events e on e.id = t.event_id
            left join task_projects pr on pr.id = t.project_id
       where t.status in ('todo', 'in_progress') and t.due_time is not null and t.due_date <= ${day}::date + 1
       order by t.due_date, t.due_time`
+    if (!groups.size && !rows.some((r) => r.people?.some((p) => p.chat))) return
     const items: { row: ReminderRow; kind: ReminderKind; key: string }[] = []
     for (const row of rows) {
       const r = reminderFor(day, minute, row.due, row.time)
@@ -251,6 +265,14 @@ async function taskReminders(sql: Sql): Promise<void> {
       const mine = items.filter((i) => !scope || i.row.project_id === scope)
       if (mine.length) reached += await sendAll(chats, [buildReminders(day, mine)])
     }
+    // every person on the task who opened the bot's private chat, one message per task with its button
+    for (const i of items) {
+      for (const p of i.row.people ?? []) {
+        if (!p.chat) continue
+        try { await send(p.chat, buildReminders(day, [i]), taskButtons(i.row.id)); reached++ }
+        catch (err) { console.error(`[tasks] eslatma ${p.owner}: ${err instanceof Error ? err.message : String(err)}`) }
+      }
+    }
     if (!reached) {
       // reached no group — release the claims so the next minute retries
       for (const i of items) await sql`delete from task_reminders where task_id = ${i.row.id} and kind = ${i.kind} and key = ${i.key}`
@@ -264,13 +286,50 @@ async function taskReminders(sql: Sql): Promise<void> {
   }
 }
 
+let announcing = false
+
+/** "You have a new task": once per person put on a task (116), to those who opened the bot's private chat.
+ *  Not to whoever made the task for themselves, not for a task already closed, not for one waiting over a day. */
+export async function newTaskDms(sql: Sql): Promise<void> {
+  if (announcing) return
+  announcing = true
+  try {
+    // claim first (dm_sent_at), so an overlapping tick or a restart can't send twice
+    // ponytail: a message that fails to send is logged, not retried
+    const rows = await sql<{ id: string; chat: string | null; mine: boolean; open: boolean; fresh: boolean; title: string; due: string | null; time: string | null; place: string | null; section: string | null; by: string | null; people: string[] }[]>`
+      with claimed as (
+        update task_assignees set dm_sent_at = now() where dm_sent_at is null returning task_id, staff_id, created_at)
+      select t.id, p.telegram_chat_id::text as chat, c.staff_id = t.created_by as mine, t.status in ('todo', 'in_progress') as open,
+             c.created_at > now() - interval '1 day' as fresh, t.title, t.due_date::text as due, t.due_time::text as time,
+             coalesce(e.name, pr.name) as place, t.section, cb.full_name as by,
+             (select array_agg(q.full_name order by a.created_at) from task_assignees a join profiles q on q.id = a.staff_id
+              where a.task_id = t.id and a.staff_id <> c.staff_id) as people
+      from claimed c join tasks t on t.id = c.task_id join profiles p on p.id = c.staff_id
+        left join events e on e.id = t.event_id left join task_projects pr on pr.id = t.project_id
+        left join profiles cb on cb.id = t.created_by`
+    for (const r of rows) {
+      if (!r.chat || r.mine || !r.open || !r.fresh) continue
+      const due = r.due ? `\n🗓 ${dayLabel(r.due)}${r.time ? ` ${r.time.slice(0, 5)}` : ""}` : ""
+      const where = r.place ? `\n📁 ${esc(r.place)}${r.section ? ` › ${esc(r.section)}` : ""}` : ""
+      const with_ = r.people?.length ? `\n👥 Birga: ${esc(r.people.join(", "))}` : ""
+      const text = `📌 <b>Sizga yangi vazifa</b>\n<blockquote>${esc(r.title)}${due}${where}${with_}</blockquote>${r.by ? `\nQo'ydi: ${esc(r.by)}` : ""}`
+      try { await send(r.chat, text, taskButtons(r.id)) }
+      catch (err) { console.error(`[tasks] yangi vazifa xabari: ${err instanceof Error ? err.message : String(err)}`) }
+    }
+  } catch (err) {
+    console.error(`[tasks] yangi vazifa xabari: ${err instanceof Error ? err.message : String(err)}`)
+  } finally {
+    announcing = false
+  }
+}
+
 /** Minute timer, alongside the sync loop */
 export function startTaskDigest(sql: Sql): void {
   if (!TOKEN) {
     console.log("[tasks] TELEGRAM_BOT_TOKEN yo'q — vazifalar hisoboti o'chiq")
     return
   }
-  const tick = () => { void taskDigest(sql); void taskReminders(sql) }
+  const tick = () => { void taskDigest(sql); void taskReminders(sql); void newTaskDms(sql) }
   setInterval(tick, 60_000)
   tick()
   console.log(`[tasks] vazifalar hisoboti yoqildi (har kuni ${HOUR}:00) va muddat eslatmalari`)

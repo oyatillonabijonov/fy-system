@@ -4,6 +4,7 @@ import { CaretDown, ChatCircle, CheckCircle, Circle, CircleHalf, XCircle, Calend
 import { STATUS_VARIANTS, type StatusVariant } from "@/lib/constants/theme"
 import { TASK_STATUSES, type Task, type TaskStatus } from "@/lib/supabase/queries/tasks"
 import { formatDate } from "@/lib/format"
+import { PeopleStack, peopleLabel } from "./pickers"
 import { tashkentClock } from "@/lib/period"
 
 export const STATUS_VARIANT: Record<TaskStatus, StatusVariant> = {
@@ -22,6 +23,8 @@ export const isOverdue = (t: Pick<Task, "status" | "due_date" | "due_time">, tod
   isOpen(t) && !!t.due_date && (t.due_date < today || (t.due_date === today && !!t.due_time && hm(t.due_time)! < tashkentClock()))
 
 export const ownerName = (t: Pick<Task, "assignee" | "assignee_name">) => t.assignee?.full_name ?? t.assignee_name ?? null
+/** The owner filter's keys a task answers to: every staff person on it (116), or "x:<name>" for an outside one */
+export const ownerKeys = (t: Pick<Task, "assignees" | "assignee_name">) => t.assignees.length ? t.assignees.map((a) => a.id) : t.assignee_name ? [`x:${t.assignee_name}`] : []
 
 // Data colours (like eventTint): mid tones that read on light and dark grounds.
 // Chips use them as a translucent wash under normal ink text, bars as solid.
@@ -46,6 +49,8 @@ export function SectionChip({ name, color }: { name: string; color: string }) {
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "").join("")
 
 export function Avatar({ task, size = 24 }: { task: Task; size?: number }) {
+  // several people (116): their faces side by side
+  if (task.assignees.length > 1) return <PeopleStack people={task.assignees.map((a) => ({ name: a.full_name, url: a.avatar_url }))} size={size} ring="ring-surface-sunken" />
   const name = ownerName(task)
   if (!name) return null
   if (task.assignee?.avatar_url) {
@@ -66,7 +71,7 @@ export function Owner({ task }: { task: Task }) {
   return (
     <span className="flex items-center gap-2 min-w-0">
       <Avatar task={task} />
-      <span className="text-sm text-ink truncate">{name.split(" ")[0]}</span>
+      <span className="text-sm text-ink truncate">{task.assignees.length > 1 ? peopleLabel(task.assignees.map((a) => a.full_name), true) : name.split(" ")[0]}</span>
     </span>
   )
 }

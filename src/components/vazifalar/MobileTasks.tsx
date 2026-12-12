@@ -8,7 +8,7 @@ import { useCopyEventTasks, useUpdateTask } from "@/hooks/useTasks"
 import type { Task, TaskStatus } from "@/lib/supabase/queries/tasks"
 import { TaskKanban } from "@/components/vazifalar/TaskKanban"
 import { StatusSheet, PersonDot, dueLabel } from "@/components/vazifalar/pickers"
-import { Avatar, StatusCircle, isOverdue, sectionColor } from "@/components/vazifalar/taskUi"
+import { Avatar, StatusCircle, isOverdue, ownerKeys, sectionColor } from "@/components/vazifalar/taskUi"
 
 /** The phone/tablet (below lg) presentation of Vazifalar: same data and mutations, app-style lists */
 
@@ -284,7 +284,7 @@ export function MobileEvent({
         <div className="flex flex-col gap-1 pb-2">
           <OwnerRow label="Hammasi" count={tasks.length} selected={!ownerFilter} onClick={() => { onOwnerFilter(""); setOwnersOpen(false) }} />
           {owners.map((o) => (
-            <OwnerRow key={o.key} label={o.name} count={tasks.filter((t) => (t.assignee_id ?? `x:${t.assignee_name}`) === o.key).length}
+            <OwnerRow key={o.key} label={o.name} count={tasks.filter((t) => ownerKeys(t).includes(o.key)).length}
               person={<PersonDot name={o.name} url={o.url} outside={o.outside} size={32} />}
               selected={ownerFilter === o.key} onClick={() => { onOwnerFilter(o.key); setOwnersOpen(false) }} />
           ))}

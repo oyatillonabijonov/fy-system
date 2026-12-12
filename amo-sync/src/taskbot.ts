@@ -225,7 +225,7 @@ async function markDone(sql: Sql, msg: TgMessage, confirmationMsg: TgMessage): P
   const [who] = await sql<{ id: string }[]>`
     select id from profiles where coalesce(is_active, true) and lower(ltrim(btrim(telegram), '@')) = ${handle(msg.from?.username)}`
   if (!who) return void (await reply(msg, "Sizni tizimda topa olmadim. Sozlamalar → Profilim'da Telegram username'ingizni kiriting."))
-  const done = await sql<{ title: string }[]>`update tasks set status = 'done' where id in ${sql(ids)} and status <> 'done' returning title`
+  const done = await sql<{ title: string }[]>`update tasks set status = 'done', completed_by = ${who.id} where id in ${sql(ids)} and status <> 'done' returning title`
   await reply(msg, done.length
     ? `✅ <b>Bajarildi deb belgilandi</b>\n${done.map((t) => esc(t.title)).join("\n")}`
     : "Bu vazifa tizimda allaqachon bajarilgan yoki o'chirilgan.")
@@ -352,20 +352,22 @@ const findDmPerson = async (sql: Sql, username: string | undefined) => (await sq
 export function dmStatus(name: string, on: boolean): { text: string; buttons: Button[][] } {
   return {
     text: on
-      ? `Salom, ${esc(name.split(" ")[0])}.\n\n🔔 Javobsiz qo'ng'iroqlar shu yerga <b>darhol</b> keladi, kechasi ham.`
-      : `Salom, ${esc(name.split(" ")[0])}.\n\n🔕 Javobsiz qo'ng'iroqlar haqida xabar o'chiq. Yoqsangiz, har bir javobsiz qo'ng'iroq shu yerga darhol keladi.`,
+      ? `Salom, ${esc(name.split(" ")[0])}.\n\n${DM_TASKS}\n\n🔔 Javobsiz qo'ng'iroqlar shu yerga <b>darhol</b> keladi, kechasi ham.`
+      : `Salom, ${esc(name.split(" ")[0])}.\n\n${DM_TASKS}\n\n🔕 Javobsiz qo'ng'iroqlar haqida xabar o'chiq. Yoqsangiz, har bir javobsiz qo'ng'iroq shu yerga darhol keladi.`,
     buttons: [[on ? { text: "O'chirish", callback_data: "dm:off" } : { text: "🔔 Yoqish", callback_data: "dm:on" }]],
   }
 }
 
 const DM_UNKNOWN = "Sizni tizimda topa olmadim. Platformada Profilim'ga Telegram username'ingizni yozing, keyin shu yerga /start yuboring."
-const DM_DENIED = "Bu bot hozircha faqat sotuvchilar va adminlar uchun."
+const DM_DENIED = "Javobsiz qo'ng'iroqlar xabari faqat sotuvchilar va adminlar uchun."
+const DM_TASKS = "📋 Sizga biriktirilgan vazifalar (yangi vazifa va muddat eslatmalari) shu yerga keladi."
 
 async function handlePrivate(sql: Sql, msg: TgMessage): Promise<void> {
   const p = await findDmPerson(sql, msg.from?.username)
   if (!p) return void (await reply(msg, DM_UNKNOWN))
-  if (!p.allowed) return void (await reply(msg, DM_DENIED))
+  // every staff member may open it for their tasks (116); the missed-call switch is only for sellers and admins
   await sql`update profiles set telegram_chat_id = ${msg.chat.id} where id = ${p.id}`
+  if (!p.allowed) return void (await reply(msg, `Salom, ${esc(p.full_name.split(" ")[0])}.\n\n${DM_TASKS}`))
   const s = dmStatus(p.full_name, p.missed_dm)
   await reply(msg, s.text, s.buttons)
 }
@@ -379,6 +381,28 @@ async function handleDmToggle(sql: Sql, cb: TgCallback & { message: TgMessage })
   await tg("editMessageText", { chat_id: cb.message.chat.id, message_id: cb.message.message_id, parse_mode: "HTML", text: s.text, reply_markup: { inline_keyboard: s.buttons } })
   await tg("answerCallbackQuery", { callback_query_id: cb.id, text: on ? "Yoqildi" : "O'chirildi" })
   console.log(`[taskbot] ${p.full_name}: javobsiz qo'ng'iroq xabari ${on ? "yoqildi" : "o'chirildi"}`)
+}
+
+/** "✅ Bajarildi" under a task's private message (tasks.ts): any person on the task (or an admin) closes it for everyone */
+async function handleTaskDone(sql: Sql, cb: TgCallback & { message: TgMessage }): Promise<void> {
+  const id = cb.data!.slice(3)
+  const answer = (text: string, alert = false) => tg("answerCallbackQuery", { callback_query_id: cb.id, text, show_alert: alert })
+  const [p] = await sql<{ id: string; full_name: string; admin: boolean }[]>`
+    select id, full_name, role = 'admin' as admin from profiles
+    where coalesce(is_active, true) and ${handle(cb.from.username)} <> '' and lower(ltrim(btrim(telegram), '@')) = ${handle(cb.from.username)}`
+  if (!p) return void (await answer(DM_UNKNOWN, true))
+  const [t] = await sql<{ title: string; status: string; mine: boolean; by: string | null }[]>`
+    select t.title, t.status, exists(select 1 from task_assignees a where a.task_id = t.id and a.staff_id = ${p.id}) as mine, d.full_name as by
+    from tasks t left join profiles d on d.id = t.completed_by where t.id = ${id}`
+  if (!t) return void (await answer("Bu vazifa o'chirilgan"))
+  if (!t.mine && !p.admin) return void (await answer("Faqat shu vazifaning mas'ullari belgilay oladi", true))
+  const [done] = await sql<{ title: string }[]>`
+    update tasks set status = 'done', completed_by = ${p.id} where id = ${id} and status in ('todo', 'in_progress') returning title`
+  const line = done ? `✅ <b>Bajarildi</b> — ${esc(p.full_name)}` : t.status === "done" ? `✅ Allaqachon bajarilgan${t.by ? ` — ${esc(t.by)}` : ""}` : "Bu vazifa yopilgan"
+  await tg("editMessageText", { chat_id: cb.message.chat.id, message_id: cb.message.message_id, parse_mode: "HTML", disable_web_page_preview: true,
+    text: `${esc(cb.message.text ?? "")}\n\n${line}`, reply_markup: { inline_keyboard: [] } })
+  await answer(done ? "Bajarildi — hamma mas'ullarda yopildi" : "O'zgarmadi")
+  if (done) console.log(`[taskbot] ${p.full_name}: bajarildi — ${done.title}`)
 }
 
 // ─── Loop ────────────────────────────────────────────────────────────────────
@@ -415,6 +439,8 @@ export async function startTaskBot(sql: Sql): Promise<void> {
               // private chats have positive ids, groups negative
               if (u.message.chat.id > 0) await handlePrivate(sql, u.message)
               else await handleMessage(sql, u.message, me.username)
+            } else if (u.callback_query?.data?.startsWith("td:") && u.callback_query.message) {
+              await handleTaskDone(sql, { ...u.callback_query, message: u.callback_query.message })
             } else if (u.callback_query?.data?.startsWith("dm:") && u.callback_query.message) {
               await handleDmToggle(sql, { ...u.callback_query, message: u.callback_query.message })
             } else if (u.callback_query) await handleCallback(sql, u.callback_query)

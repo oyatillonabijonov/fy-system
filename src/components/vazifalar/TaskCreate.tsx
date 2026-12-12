@@ -31,7 +31,7 @@ export function TaskCreate({ defaults, nextSortOrder, onClose }: {
   const [title, setTitle] = useState("")
   const [home, setHome] = useState<TaskHome>({ event_id: defaults.event_id, project_id: defaults.project_id ?? null })
   const [section, setSection] = useState<string | null>(defaults.section ?? null)
-  const [owner, setOwner] = useState<Owner>({ assignee_id: defaults.assignee_id ?? null, assignee_name: null })
+  const [owner, setOwner] = useState<Owner>({ assignee_ids: defaults.assignee_id ? [defaults.assignee_id] : [], assignee_name: null })
   const [date, setDate] = useState<string | null>(null)
   const [time, setTime] = useState<string | null>(null)
   const [status, setStatus] = useState<TaskStatus>(defaults.status ?? "todo")

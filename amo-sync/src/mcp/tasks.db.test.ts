@@ -211,3 +211,30 @@ test.skipIf(!testSql)("update_task: edits only given fields, handles home/due ru
 test("there is no tool that deletes a task", () => {
   expect(TOOLS.filter((t) => /task/.test(t.name)).map((t) => t.name).sort()).toEqual(["complete_task", "copy_event_tasks", "create_task", "my_tasks", "reopen_task", "update_task"])
 })
+
+test.skipIf(!testSql)("several assignees (116): create with three, each one sees it, any of them closes it for all; update replaces the list", async () => {
+  const c = await staff(testSql!, {}); created.push(c)
+  type Multi = Task & { assignees: { id: string; name: string }[] }
+  const made = await call<Multi>(a, "create_task", { title: "Uchovlon", assignee_ids: [b, a, c], due_date: "2031-07-01" })
+  expect(made.assignees.map((p) => p.id)).toEqual([b, a, c])
+  expect(made.assignee!.id).toBe(b)   // the first one, for older callers
+  for (const uid of [a, b, c]) expect((await mine(uid)).tasks.map((t) => t.id)).toContain(made.id)
+
+  await call(c, "complete_task", { task_id: made.id })
+  for (const uid of [a, b, c]) expect((await mine(uid)).tasks.map((t) => t.id)).not.toContain(made.id)
+  expect((await row(made.id)).completed_by).toBe(c)
+  await call(c, "reopen_task", { task_id: made.id })
+
+  const two = await call<Multi>(a, "update_task", { task_id: made.id, assignee_ids: [c, a] })
+  expect(two.assignees.map((p) => p.id)).toEqual([c, a])
+  expect((await mine(b)).tasks.map((t) => t.id)).not.toContain(made.id)
+  const one = await call<Multi>(a, "update_task", { task_id: made.id, assignee_id: b })   // the old way: one person
+  expect(one.assignees.map((p) => p.id)).toEqual([b])
+
+  const six = await callTool(asUser, a, "create_task", { title: "Oltita", assignee_ids: [a, b, c, crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()] })
+  expect(six.ok).toBe(false)
+  const both = await callTool(asUser, a, "update_task", { task_id: made.id, assignee_id: a, assignee_ids: [b] })
+  expect(both.ok).toBe(false)
+  const ghost = await callTool(asUser, a, "update_task", { task_id: made.id, assignee_ids: [a, gone] })
+  expect(ghost).toEqual({ ok: false, error: "Xodim topilmadi (assignee_ids)" })
+})

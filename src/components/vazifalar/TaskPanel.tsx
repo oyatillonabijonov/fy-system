@@ -8,7 +8,7 @@ import { sheet, sheetMotion } from "@/components/ui/sheetStyles"
 import { useUsers } from "@/hooks/useUsers"
 import { useEvents } from "@/hooks/useEvents"
 import { useAuth } from "@/context/AuthContext"
-import { useEventSections, useTaskProjects, useUpdateTask, useDeleteTask, useTaskComments, useAddTaskComment, useTaskAttachments, useAddTaskLink, useAddTaskFile, useDeleteTaskAttachment } from "@/hooks/useTasks"
+import { useEventSections, useTaskProjects, useUpdateTask, useSetTaskAssignees, useDeleteTask, useTaskComments, useAddTaskComment, useTaskAttachments, useAddTaskLink, useAddTaskFile, useDeleteTaskAttachment } from "@/hooks/useTasks"
 import { ATTACH_ACCEPT, taskFileUrl, type TaskAttachment } from "@/lib/supabase/queries/tasks"
 import type { Task, TaskDraft } from "@/lib/supabase/queries/tasks"
 import { tashkentToday } from "@/lib/period"
@@ -22,6 +22,7 @@ export function TaskPanel({ task, onClose }: { task: Task; onClose: () => void }
   const { data: events = [] } = useEvents()
   const { data: projects = [] } = useTaskProjects()
   const update = useUpdateTask()
+  const setAssignees = useSetTaskAssignees()
   const remove = useDeleteTask()
   const today = tashkentToday()
   const headingId = useId()
@@ -52,7 +53,15 @@ export function TaskPanel({ task, onClose }: { task: Task; onClose: () => void }
     remove.mutate(task.id, { onSuccess: onClose, onError: (e) => setError(e.message) })
   }
 
-  const changeOwner = (o: Owner) => { save(o); setT((c) => ({ ...c, assignee: o.assignee_id ? { full_name: users.find((u) => u.id === o.assignee_id)?.full_name ?? "", avatar_url: null } : null })) }
+  // staff people go through 116's RPC (the first one leads); an outside person is the old one-owner write
+  const changeOwner = (o: Owner) => {
+    const people = o.assignee_ids.map((id) => users.find((u) => u.id === id)).filter((u): u is NonNullable<typeof u> => !!u)
+      .map((u) => ({ id: u.id, full_name: u.full_name, avatar_url: u.avatar_url ?? null }))
+    setT((c) => ({ ...c, assignee_id: people[0]?.id ?? null, assignee_name: o.assignee_name, assignees: people,
+      assignee: people[0] ? { full_name: people[0].full_name, avatar_url: people[0].avatar_url } : null }))
+    if (o.assignee_name) save({ assignee_id: null, assignee_name: o.assignee_name })
+    else setAssignees.mutate({ id: task.id, ids: o.assignee_ids }, { onError: (e) => setError(e.message) })
+  }
   const changeHome = (h: TaskHome) => {   // the bo'lim (vazifa turi) moves with the task
     save(h)
     setT((c) => ({ ...c,
@@ -60,7 +69,7 @@ export function TaskPanel({ task, onClose }: { task: Task; onClose: () => void }
       project: h.project_id ? { name: projects.find((p) => p.id === h.project_id)?.name ?? "" } : null }))
   }
   const home: TaskHome = { event_id: t.event_id, project_id: t.project_id }
-  const owner: Owner = { assignee_id: t.assignee_id, assignee_name: t.assignee_name }
+  const owner: Owner = { assignee_ids: t.assignees.map((a) => a.id), assignee_name: t.assignee_name }
   const staff = users.filter((u) => u.is_active)
   const time = t.due_time?.slice(0, 5) ?? null
   const isOpen = t.status === "todo" || t.status === "in_progress"
