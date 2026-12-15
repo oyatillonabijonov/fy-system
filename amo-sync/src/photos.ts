@@ -9,12 +9,19 @@ const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 
 export async function handlePhotoLink(req: Request, sql: Sql, code: string): Promise<Response> {
   if (req.method !== "GET" && req.method !== "HEAD") return new Response("method not allowed", { status: 405 })
-  const [row] = /^[a-z0-9][a-z0-9-]{1,29}$/.test(code)
-    ? await sql<{ p: { url: string | null; name: string } | null }[]>`select event_photos_open(${code}) as p` : []
-  const p = row?.p
-  if (p?.url) return new Response(null, { status: 302, headers: { ...NO_STORE, Location: p.url } })
-  return new Response(page(p ? "Rasmlar tayyorlanmoqda" : "Havola topilmadi", p ? `«${p.name}» rasmlari tez orada shu havolada paydo bo'ladi. Birozdan keyin qayta oching.` : "Havolani SMS'dagidek to'liq yozganingizni tekshiring."),
-    { status: p ? 200 : 404, headers: { ...NO_STORE, "Content-Type": "text/html; charset=utf-8" } })
+  const html = (status: number, title: string, text: string) => new Response(page(title, text), { status, headers: { ...NO_STORE, "Content-Type": "text/html; charset=utf-8" } })
+  try {
+    const [row] = /^[a-z0-9][a-z0-9-]{1,29}$/.test(code)
+      ? await sql<{ p: { url: string | null } | null }[]>`select event_photos_open(${code}, ${req.method === "GET"}) as p` : []
+    const p = row?.p
+    // through URL: an address with Cyrillic or odd characters is not a valid header as typed
+    if (p?.url) return new Response(null, { status: 302, headers: { ...NO_STORE, Location: new URL(p.url).href } })
+    return p ? html(200, "Rasmlar tayyorlanmoqda", "Tadbir rasmlari tez orada shu havolada paydo bo'ladi. Birozdan keyin qayta oching.")
+      : html(404, "Havola topilmadi", "Havolani SMS'dagidek to'liq yozganingizni tekshiring.")
+  } catch (e) {
+    console.error(`[photos] /r/${code}: ${e instanceof Error ? e.message : e}`)
+    return html(503, "Birozdan keyin urinib ko'ring", "Havola hozir ochilmadi.")
+  }
 }
 
 const page = (title: string, text: string) => `<!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
@@ -31,14 +38,15 @@ export function isPrivateIp(ip: string): boolean {
     const [a, b] = v4.split(".").map(Number) as [number, number]
     return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 198 && (b === 18 || b === 19))
   }
-  return !/^[23]/.test(v4)   // public IPv6 is 2000::/3
+  // public IPv6 is 2000::/3, less the kinds that wrap an IPv4 address (6to4, Teredo)
+  return !/^[23]/.test(v4) || /^2002:|^2001:0{0,4}:/.test(v4)
 }
 
 export type LinkCheck = { ok: true } | { ok: false; reason: "login" | "http" | "address" | "network"; detail: string }
 export function judge(finalUrl: string, status: number): LinkCheck {
   const u = new URL(finalUrl)
-  if (/^(accounts|login|passport|signin)\./.test(u.hostname) || /\/(login|signin|servicelogin|auth)(\/|$|\?)/i.test(u.pathname) || status === 401 || status === 403)
-    return { ok: false, reason: "login", detail: "Havola begona odamga ochilmaydi: kirish (login) so'rayapti. Ulashishni «havolasi bor hamma»ga oching." }
+  if ((/(^|\.)t\.me$/.test(u.hostname) && /^\/c\//.test(u.pathname)) || /^(accounts|login|passport|signin)\./.test(u.hostname) || /\/(login|signin|servicelogin|auth)(\/|$|\?)/i.test(u.pathname) || status === 401 || status === 403)
+    return { ok: false, reason: "login", detail: "Havola begona odamga ochilmaydi: kirish so'rayapti yoki yopiq. Ulashishni «havolasi bor hamma»ga oching." }
   if (status >= 400) return { ok: false, reason: "http", detail: `Havola ochilmadi (${status}).` }
   return { ok: true }
 }
@@ -49,13 +57,14 @@ const bad = (detail: string): LinkCheck => ({ ok: false, reason: "address", deta
 export async function checkLink(input: string, get: typeof fetch = fetch, ips: (host: string) => Promise<string[]> = resolve): Promise<LinkCheck> {
   let url: URL
   try { url = new URL(input) } catch { return bad("Bu internet manzili emas.") }
+  const signal = AbortSignal.timeout(15_000)   // for the whole chain of redirects
   for (let hop = 0; hop < 8; hop++) {
-    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return bad("Bu internet manzili emas.")
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || (url.port && !/^(80|443)$/.test(url.port))) return bad("Bu internet manzili emas.")
     try {
       const host = url.hostname.replace(/^\[|\]$/g, "")
       const all = /^[\d.]+$|:/.test(host) ? [host] : await ips(host)
       if (!all.length || all.some(isPrivateIp)) return bad("Bu manzil tashqaridan ochilmaydi.")
-      const res = await get(url.toString(), { redirect: "manual", signal: AbortSignal.timeout(10_000), headers: { "User-Agent": "Mozilla/5.0 (compatible; LinkCheck/1.0)", Accept: "text/html,*/*" } })
+      const res = await get(url.toString(), { redirect: "manual", signal, headers: { "User-Agent": "Mozilla/5.0 (compatible; LinkCheck/1.0)", Accept: "text/html,*/*" } })
       await res.body?.cancel()
       const next = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null
       if (!next) return judge(url.toString(), res.status)

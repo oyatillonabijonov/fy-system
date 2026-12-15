@@ -13,9 +13,25 @@ import { errorDetail, toast } from "@/lib/toast"
 const KEY = [...EVENTS_KEY, "photos"] as const
 const pill = "h-control-md max-sm:h-12 px-4 inline-flex items-center justify-center gap-1.5 rounded-full text-base font-medium whitespace-nowrap transition-colors disabled:opacity-40"
 
+const failedCount = (s: PhotosStatus) => s.failed.reduce((a, f) => a + f.n, 0)
+/** What became of the SMS, in one line */
+function smsLine(s: PhotosStatus): string {
+  if (s.sent > 0) return "SMS to'lov qilgan ishtirokchilarga yuborildi."
+  if (s.waiting > 0) return "SMS navbatda, hozir ketadi."
+  if (failedCount(s) > 0) return "SMS ketmadi, sabablari pastda."
+  if (s.state === "expired") return "SMS bekor bo'ldi: rasmlar havolasi 14 kun ichida qo'yilmadi."
+  if (!s.trigger) return `SMS sozlanmagan. Voronkaning Triggerlar sahifasida «Tadbir suratlari» shablonini qo'shing: to'lov qilgan ${s.recipients} kishiga havola o'zi ketadi.`
+  if (!s.trigger.on) return "Suratlar SMS'i tayyorlangan, lekin o'chiq."
+  if (s.state === "held") return s.url ? `SMS to'xtab turibdi. Havola va trigger matni joyida bo'lsa, keyingi ${s.trigger.at} da ketadi.` : `SMS to'xtab turibdi: rasmlar havolasini qo'ying, keyingi ${s.trigger.at} da ketadi.`
+  return `SMS tadbir tugagach ${s.trigger.days} kundan keyin, ${s.trigger.at} da ${s.recipients} kishiga ketadi (to'lov qilganlar).`
+}
+
 function summary(s: PhotosStatus): string {
   const parts = [s.url ? "rasmlar joyida" : "rasmlar kutilmoqda"]
-  if (s.sent + s.waiting > 0) parts.push(`SMS: ${s.sent} ta ketdi`, `${s.opens} marta ochildi`)
+  if (s.state === "expired" && s.sent === 0) parts.push("SMS bekor bo'ldi")
+  else if (s.sent + s.waiting === 0 && failedCount(s) > 0) parts.push("SMS ketmadi")
+  else if (s.state === "held" && s.sent + s.waiting === 0) parts.push("SMS to'xtab turibdi")
+  else if (s.sent + s.waiting > 0) parts.push(`SMS: ${s.sent} ta ketdi`, `${s.opens} marta ochildi`)
   else if (s.trigger?.on) parts.push(`SMS: ${s.trigger.days} kundan keyin, ${s.trigger.at}`, `${s.recipients} kishiga`)
   else parts.push("SMS sozlanmagan")
   return parts.join(" · ")
@@ -45,16 +61,18 @@ function Form({ event, s }: { event: Event; s: PhotosStatus }) {
   const [checked, setChecked] = useState<{ url: string; ok: boolean; detail?: string } | null>(null)
   const check = useMutation({ mutationFn: checkPhotosUrl, meta: { silent: true } })
   const save = useMutation({ mutationFn: savePhotos, meta: { success: "Suratlar saqlandi" }, onSuccess: () => qc.invalidateQueries({ queryKey: KEY }) })
-  const dirty = code.trim() !== s.code || url.trim() !== (s.url ?? "")
-  const result = checked && checked.url === url.trim() ? checked : null
+  // "drive.google.com/…" pasted without https:// is still an address
+  const address = url.trim() && !/^[a-z][a-z0-9+.-]*:/i.test(url.trim()) ? `https://${url.trim()}` : url.trim()
+  const dirty = code.trim() !== s.code || address !== (s.url ?? "")
+  const result = checked && checked.url === address ? checked : null
 
   async function run() {
-    const u = url.trim()
+    const u = address
     try { const r = await check.mutateAsync(u); setChecked({ url: u, ...r }); return r.ok }
     catch (e) { toast.error("Tekshirib bo'lmadi", errorDetail(e)); return null }
   }
   async function submit() {
-    const u = url.trim()
+    const u = address
     // a new address is tried first: clients will open it from an SMS
     if (u && u !== s.url && result?.ok !== true && await run() === false
       && !await confirmAction({ title: "Havola ochilmadi", message: "Mijozlar ham ocha olmasligi mumkin. Baribir saqlansinmi?", confirmLabel: "Saqlash" })) return
@@ -74,7 +92,7 @@ function Form({ event, s }: { event: Event; s: PhotosStatus }) {
             <input value={code} disabled={s.locked} aria-label="Qisqa havola kodi" onChange={(e) => setCode(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
               className="flex-1 min-w-0 h-control-md max-sm:h-12 bg-transparent text-ink focus:outline-none" />
           </span>
-          <button type="button" onClick={() => void copy()} className={`${pill} bg-surface-sunken text-ink hover:bg-surface-sunken-hover`}>{copied ? <Check size={16} /> : <Copy size={16} />}<span className="max-sm:sr-only">Nusxa olish</span></button>
+          <button type="button" onClick={() => void copy()} disabled={code.trim() !== s.code} title={code.trim() !== s.code ? "Avval saqlang" : undefined} className={`${pill} bg-surface-sunken text-ink hover:bg-surface-sunken-hover`}>{copied ? <Check size={16} /> : <Copy size={16} />}<span className="max-sm:sr-only">Nusxa olish</span></button>
         </div>
         <span className="text-sm text-ink-muted">{s.locked ? "SMS'da ketgan, endi o'zgarmaydi." : "Tadbirdan oldin shu havola bilan SMS matnini Eskiz tasdig'iga bering. SMS ketgach o'zgarmaydi."}</span>
       </div>
@@ -93,9 +111,7 @@ function Form({ event, s }: { event: Event; s: PhotosStatus }) {
       <button type="button" onClick={() => void submit()} disabled={!dirty || code.trim().length < 2 || save.isPending || check.isPending} className={`${pill} bg-accent text-ink-on-accent hover:bg-accent-hover`}>Saqlash</button>
 
       <div className="rounded-surface bg-surface-sunken p-4 flex flex-col gap-2 text-base text-ink">
-        {s.trigger
-          ? <p>{s.sent > 0 ? "SMS to'lov qilgan ishtirokchilarga yuborildi." : s.trigger.on ? <>SMS tadbir tugagach <b>{s.trigger.days} kundan keyin, {s.trigger.at}</b> da {s.recipients} kishiga ketadi (to'lov qilganlar).</> : "Suratlar SMS'i tayyorlangan, lekin o'chiq."} <Link to={`/sotuv/triggerlar?p=${s.trigger.pipeline_id}`} className="underline underline-offset-2">Triggerlar</Link></p>
-          : <p className="text-ink-muted">SMS sozlanmagan. Voronkaning Triggerlar sahifasida «Tadbir suratlari» shablonini qo'shing: to'lov qilgan {s.recipients} kishiga havola o'zi ketadi.</p>}
+        <p>{smsLine(s)}{s.trigger && <> <Link to={`/sotuv/triggerlar?p=${s.trigger.pipeline_id}`} className="underline underline-offset-2">Triggerlar</Link></>}</p>
         {s.sent + s.waiting + s.failed.length > 0 && (
           <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 tabular-nums">
             <dt className="text-ink-muted">Ketdi</dt><dd className="text-right">{s.sent}</dd>

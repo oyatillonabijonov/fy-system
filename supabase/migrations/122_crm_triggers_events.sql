@@ -55,12 +55,13 @@ ALTER TABLE public.crm_trigger_runs
   ADD COLUMN IF NOT EXISTS participant_id uuid REFERENCES public.event_participants(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS phone text;
 CREATE INDEX IF NOT EXISTS idx_crm_trigger_runs_participant ON public.crm_trigger_runs (participant_id) WHERE participant_id IS NOT NULL;
--- a time event fires once per (trigger, due time); worker-only
+-- a time event fires once per (trigger, due time, event): a voronka linked to another event starts anew; worker-only
 CREATE TABLE IF NOT EXISTS public.crm_trigger_fires (
   trigger_id uuid NOT NULL REFERENCES public.crm_triggers(id) ON DELETE CASCADE,
   due_at     timestamptz NOT NULL,
+  event_id   uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',   -- no FK: zeros = no event (an exact date)
   fired_at   timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (trigger_id, due_at)
+  PRIMARY KEY (trigger_id, due_at, event_id)
 );
 ALTER TABLE public.crm_trigger_fires ENABLE ROW LEVEL SECURITY;
 
@@ -160,7 +161,7 @@ RETURNS int LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp 
 DECLARE n int;
 BEGIN
   INSERT INTO public.crm_trigger_runs (trigger_id, participant_id, phone, event_key, due_at)
-  SELECT DISTINCT ON (COALESCE(x.phone, x.id::text)) p_trigger, x.id, x.phone, 'time:' || extract(epoch FROM p_key)::bigint || ':' || COALESCE(x.phone, x.id::text), p_due
+  SELECT DISTINCT ON (COALESCE(x.phone, x.id::text)) p_trigger, x.id, x.phone, 'time:' || extract(epoch FROM p_key)::bigint || ':' || p_event || ':' || COALESCE(x.phone, x.id::text), p_due
   FROM (SELECT ep.id, COALESCE(c.phone, public.normalize_phone(ep.phone)) AS phone, ep.created_at
         FROM public.event_participants ep LEFT JOIN public.clients c ON c.id = ep.contact_id
         WHERE ep.event_id = p_event AND ep.paid > 0 AND ep.no_show_at IS NULL) x
@@ -175,6 +176,10 @@ REVOKE ALL ON FUNCTION public.crm_queue_participants(uuid, uuid, timestamptz, ti
 CREATE OR REPLACE FUNCTION public.crm_photos_ready(p_trigger uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT true $$;
 REVOKE ALL ON FUNCTION public.crm_photos_ready(uuid) FROM PUBLIC, anon, authenticated;
+-- "this number already got this event's photos" (123 gives the real answer)
+CREATE OR REPLACE FUNCTION public.crm_photos_had(p_trigger uuid, p_phone text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT false $$;
+REVOKE ALL ON FUNCTION public.crm_photos_had(uuid, text) FROM PUBLIC, anon, authenticated;
 
 -- ── The worker's scan: overdue tasks and time events. Returns how many runs it queued.
 CREATE OR REPLACE FUNCTION public.crm_trigger_scan()
@@ -209,14 +214,14 @@ BEGIN
         WHEN 'event_after'  THEN (t.last_day + (t.event_cfg->>'days')::int + (t.event_cfg->>'at')::time) AT TIME ZONE 'Asia/Tashkent'
         ELSE (t.event_cfg->>'at')::timestamp AT TIME ZONE 'Asia/Tashkent' END;
       CONTINUE WHEN v_due IS NULL OR v_due > now() OR v_due <= now() - interval '12 hours' OR v_due < t.since;
-      INSERT INTO public.crm_trigger_fires (trigger_id, due_at) VALUES (t.id, v_due) ON CONFLICT DO NOTHING;
+      INSERT INTO public.crm_trigger_fires (trigger_id, due_at, event_id) VALUES (t.id, v_due, CASE WHEN t.event = 'at_datetime' THEN '00000000-0000-0000-0000-000000000000' ELSE t.ev END) ON CONFLICT DO NOTHING;
       CONTINUE WHEN NOT FOUND;
       IF t.event_cfg->>'audience' = 'participants' THEN
         PERFORM public.crm_queue_participants(t.id, t.ev, v_due, v_due);
       ELSE
         INSERT INTO public.crm_trigger_runs (trigger_id, lead_id, entry_id, event_key, due_at)
         SELECT t.id, l.id, CASE WHEN t.stage_id IS NOT NULL THEN (SELECT max(id) FROM public.crm_lead_stage_entries WHERE lead_id = l.id) END,
-               'time:' || extract(epoch FROM v_due)::bigint || ':' || l.id, v_due
+               'time:' || extract(epoch FROM v_due)::bigint || ':' || CASE WHEN t.event = 'at_datetime' THEN '' ELSE t.ev::text END || ':' || l.id, v_due
         FROM public.crm_leads l
         WHERE l.pipeline_id = t.pipeline_id
           AND (l.stage_id = t.stage_id OR (t.stage_id IS NULL AND NOT COALESCE(l.is_won, false) AND NOT COALESCE(l.is_lost, false)))
@@ -470,7 +475,9 @@ BEGIN
           -- the limits count only sends of the same kind: dry runs don't use up the real ones
           -- ponytail: limits count done sms runs by result jsonb (no index on phone); a column + index if runs grow large
           SELECT sms_per_lead_max INTO v_max FROM public.crm_pipelines WHERE id = t.pipeline_id;
-          IF EXISTS (SELECT 1 FROM public.crm_trigger_runs x WHERE x.lead_id = l.id AND x.status = 'done' AND x.result->>'text_key' = v_key
+          IF t.event_cfg->>'photos' = 'true' AND public.crm_photos_had(t.id, cl.phone) THEN
+            v_status := 'skipped'; v_reason := 'Bu tadbir suratlari shu raqamga yuborilgan';
+          ELSIF EXISTS (SELECT 1 FROM public.crm_trigger_runs x WHERE x.lead_id = l.id AND x.status = 'done' AND x.result->>'text_key' = v_key
                 AND COALESCE((x.result->>'dry_run')::boolean, false) = v_dry) THEN
             v_status := 'skipped'; v_reason := 'Bu matn bitimga yuborilgan';
           ELSIF EXISTS (SELECT 1 FROM public.crm_trigger_runs x WHERE x.status = 'done' AND x.result->>'phone' = cl.phone

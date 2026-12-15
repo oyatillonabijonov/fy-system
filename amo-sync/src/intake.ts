@@ -234,6 +234,7 @@ export async function handleSiteLead(req: Request, sql: Sql, source: string, url
 export function startIntake(sql: Sql): void {
   Bun.serve({
     port: PORT,
+    development: false,   // its error page shows source code, and these addresses are public
     async fetch(req) {
       const url = new URL(req.url)
       if (url.pathname.startsWith("/hooks/pbx/")) return handlePbx(req, sql, url.pathname.slice("/hooks/pbx/".length))
