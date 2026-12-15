@@ -25,6 +25,8 @@ const ENTITY_LABELS: Record<ActivityEntityType, string> = {
   permission: "Ruxsat",
   kpi: "KPI",
   cashback: "Cashback",
+  crm_trigger: "Trigger",
+  crm_pipeline: "Voronka",
 }
 
 const ACTIONS: Record<ActivityAction, { label: string; dot: string }> = {

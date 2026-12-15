@@ -83,7 +83,7 @@ export interface SalesTask {
 
 export interface FeedNote {
   id: string
-  kind: "note" | "created" | "stage" | "lead"   // lead = a form request (073)
+  kind: "note" | "created" | "stage" | "lead" | "merged" | "trigger"   // lead = a form request (073); trigger = a CRM trigger acted (118)
   text: string
   created_at: string
   created_by: string | null
