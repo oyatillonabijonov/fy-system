@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useQueryClient } from "@tanstack/react-query"
-import { Plus, Kanban, Rows, CheckSquare, GearSix, MagnifyingGlass, Funnel, Copy, DotsThree, CaretRight, CalendarBlank } from "@phosphor-icons/react"
+import { Plus, Kanban, Rows, CheckSquare, GearSix, Lightning, MagnifyingGlass, Funnel, Copy, DotsThree, CaretRight, CalendarBlank } from "@phosphor-icons/react"
 import { useAuth } from "@/context/AuthContext"
 import { isSeller } from "@/lib/supabase/queries/auth"
 import { usePipelines, useStages, useLeads, useCreatePipeline, useDuplicateLeads, SOTUV_KEY } from "@/hooks/useSotuv"
@@ -215,6 +215,7 @@ export function Sotuv() {
             {duplicates.length > 0 && (
               <MenuRow icon={<Copy size={20} />} label={`Dublikatlar · ${duplicates.length}`} tone="warning" onClick={() => { setMenu(false); setDups(true) }} />
             )}
+            {pipeline && <MenuRow icon={<Lightning size={20} />} label="Triggerlar" onClick={() => navigate(`/sotuv/triggerlar?p=${pipeline.id}`)} />}
             {isAdmin && pipeline && <MenuRow icon={<GearSix size={20} />} label="Voronka sozlamalari" onClick={() => { setMenu(false); setSettings(true) }} />}
             {isAdmin && <MenuRow icon={<Plus size={20} />} label="Yangi voronka" onClick={() => { setMenu(false); newPipeline() }} />}
           </div>
@@ -274,6 +275,10 @@ export function Sotuv() {
             className="h-control-md px-3 flex items-center gap-1.5 rounded-full bg-warning-soft text-warning-dark text-sm font-medium hover:opacity-90 transition-opacity">
             <Copy size={16} />Dublikatlar · {duplicates.length}
           </button>
+        )}
+        {pipeline && (
+          <button onClick={() => navigate(`/sotuv/triggerlar?p=${pipeline.id}`)} aria-label="Triggerlar" title="Triggerlar — avtomatik SMS va vazifalar"
+            className="h-control-md aspect-square flex items-center justify-center rounded-full text-ink-muted hover:text-ink hover:bg-mute-ghost-hover transition-colors"><Lightning size={20} /></button>
         )}
         {isAdmin && pipeline && (
           <button onClick={() => setSettings(true)} aria-label="Voronka sozlamalari" title="Voronka sozlamalari"

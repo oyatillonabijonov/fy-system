@@ -1,0 +1,343 @@
+import { useId, useState, type ReactNode } from "react"
+import { ArrowClockwise, MagnifyingGlass, Warning } from "@phosphor-icons/react"
+import { Sheet } from "@/components/ui/Sheet"
+import { INPUT, LABEL } from "@/components/moliya/PaymentActionModals"
+import { useApplyToExisting, usePatchTrigger, useSaveTrigger, useSendTestSms, useTriggerTexts } from "@/hooks/useTriggers"
+import { useSyncSmsTemplates } from "@/hooks/useSms"
+import { useUsers } from "@/hooks/useUsers"
+import { useEvents } from "@/hooks/useEvents"
+import { TASK_KINDS, type Pipeline, type Stage } from "@/lib/supabase/queries/sotuv"
+import { applyToExisting, type TextScope, type TriggerText } from "@/lib/supabase/queries/triggers"
+import { KIND_LABEL } from "@/lib/supabase/queries/sms"
+import { smsParts } from "@/lib/sms"
+import { LOSS_REASONS } from "@/lib/lossReason"
+import { confirmAction } from "@/lib/confirm"
+import { errorDetail, toast } from "@/lib/toast"
+import { ACTIONS, EVENTS, PRESETS, UNITS, applyPreset, canEnable, draftError, type ActionCfg, type DelayUnit, type TaskDue, type TriggerDraft } from "@/lib/triggers"
+
+const choice = (on: boolean) =>
+  `h-control-md max-sm:h-12 px-4 rounded-full text-base font-medium whitespace-nowrap transition-colors ${on ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`
+const Field = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="flex flex-col gap-1.5"><span className={LABEL}>{label}</span>{children}</div>
+)
+
+/** Build or edit one trigger: event + when + action. New ones are saved off; a preset only fills the fields. */
+export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pipeline; stages: Stage[]; draft: TriggerDraft; onClose: () => void }) {
+  const [d, setD] = useState(draft)
+  const [custom, setCustom] = useState(draft.delay_amount > 0 && !(draft.delay_amount === 5 && draft.delay_unit === "min"))
+  const [error, setError] = useState<string | null>(null)
+  const [existing, setExisting] = useState(false)
+  const save = useSaveTrigger()
+  const patch = usePatchTrigger()
+  const apply = useApplyToExisting()
+  const nameId = useId()
+  const set = (p: Partial<TriggerDraft>) => { setD((x) => ({ ...x, ...p })); setError(null) }
+  const cfg = (p: Partial<ActionCfg>) => set({ action_cfg: { ...d.action_cfg, ...p } })
+  const isNew = !d.id
+  const five = !custom && d.delay_amount === 5 && d.delay_unit === "min"
+
+  async function submit() {
+    const err = draftError(d, stages)
+    if (err) { setError(err); return }
+    const name = d.name.trim() || ACTIONS.find((a) => a.id === d.action)!.verb
+    try {
+      const id = await save.mutateAsync({ ...d, name, pipeline_id: pipeline.id })
+      onClose()
+      if (!existing || !canEnable(d)) { toast.success(isNew ? "Trigger qo'shildi — yoqishni unutmang" : "Trigger saqlandi"); return }
+      const n = await applyToExisting(id, false)
+      if (n.leads === 0) { toast.success("Trigger saqlandi", "Hozir bu bosqichda mos bitim yo'q"); return }
+      const ok = await confirmAction({
+        title: "Hozirgi bitimlarga ham qo'llansinmi?",
+        message: `${n.leads} ta bitim${n.sms ? `, ${n.sms} ta SMS` : ""}. Trigger yoqiladi va shu bitimlar navbatga qo'yiladi; vaqti o'tganlari darhol bajariladi.`,
+        confirmLabel: "Qo'llash",
+      })
+      if (!ok) { toast.success("Trigger saqlandi", "Hozirgi bitimlarga qo'llanmadi"); return }
+      await patch.mutateAsync({ id, enabled: true })
+      const r = await apply.mutateAsync({ id })
+      toast.success("Trigger yoqildi", `${r.leads} ta bitim navbatga qo'yildi`)
+    } catch (e) { setError(errorDetail(e)) }
+  }
+
+  async function copy() {
+    try {
+      await save.mutateAsync({ ...d, id: undefined, name: `${d.name.trim() || "Trigger"} (nusxa)`, pipeline_id: pipeline.id })
+      toast.success("Nusxa qo'shildi", "U o'chiq holda turibdi"); onClose()
+    } catch (e) { setError(errorDetail(e)) }
+  }
+  async function archive() {
+    if (!await confirmAction({ title: "Trigger o'chirilsinmi?", message: `«${d.name}» olib tashlanadi, navbatdagi amallari bekor bo'ladi. Tarixi saqlanadi.`, confirmLabel: "O'chirish", danger: true })) return
+    patch.mutate({ id: d.id!, archived_at: new Date().toISOString() }, { onSuccess: onClose })
+  }
+
+  return (
+    <Sheet open onClose={onClose} title={isNew ? "Yangi trigger" : "Trigger"} className="sm:max-w-3xl"
+      footer={
+        <>
+          {!isNew && <button type="button" onClick={() => void archive()} className="h-control-md px-3 rounded-full text-base font-medium text-danger-text hover:bg-danger-soft">O'chirish</button>}
+          {!isNew && <button type="button" onClick={() => void copy()} className="h-control-md px-3 rounded-full text-base font-medium text-ink hover:bg-mute-ghost-hover">Nusxalash</button>}
+          <button type="button" onClick={() => void submit()} disabled={save.isPending}
+            className="ml-auto max-sm:flex-1 h-control-md max-sm:h-12 px-6 rounded-full bg-accent text-ink-on-accent text-base font-medium hover:bg-accent-hover disabled:opacity-40">Saqlash</button>
+        </>
+      }>
+      {isNew && (
+        <div className="flex flex-col gap-1.5 pb-5">
+          <span className={LABEL}>Tayyor shablon (ixtiyoriy — faqat maydonlarni to'ldiradi)</span>
+          <div className="flex flex-wrap gap-1.5">
+            {PRESETS.map((x) => (
+              <button key={x.name} type="button" onClick={() => { set(applyPreset(d, x)); setCustom(x.delay_amount > 0 && x.delay_amount !== 5) }}
+                className={`h-8 px-3 rounded-full text-sm font-medium transition-colors ${d.name === x.name ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`}>{x.name}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="grid gap-5 sm:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] sm:gap-6">
+        <div className="flex flex-col gap-4">
+          <Field label="Bosqich">
+            <select value={d.stage_id} onChange={(e) => set({ stage_id: e.target.value })} className={INPUT}>
+              {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Voqea">
+            <select value={d.event} onChange={(e) => set({ event: e.target.value as TriggerDraft["event"] })} className={INPUT}>
+              {EVENTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+            </select>
+          </Field>
+          <Field label="Qachon bajarilsin">
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" onClick={() => { setCustom(false); set({ delay_amount: 0, delay_unit: "min" }) }} className={choice(!custom && d.delay_amount === 0)}>Darhol</button>
+              <button type="button" onClick={() => { setCustom(false); set({ delay_amount: 5, delay_unit: "min" }) }} className={choice(five)}>5 daqiqa</button>
+              <button type="button" onClick={() => { setCustom(true); if (d.delay_amount === 0 || five) set({ delay_amount: 1, delay_unit: "day" }) }} className={choice(custom)}>Boshqa</button>
+            </div>
+            {custom && (
+              <div className="flex items-center gap-2">
+                <input type="number" inputMode="numeric" min={1} max={999} value={d.delay_amount} aria-label="Soni"
+                  onChange={(e) => set({ delay_amount: Math.min(999, Math.max(1, Math.trunc(Number(e.target.value)) || 1)) })} className={`${INPUT} w-20`} />
+                <select value={d.delay_unit} onChange={(e) => set({ delay_unit: e.target.value as DelayUnit })} aria-label="Birligi" className={`${INPUT} w-auto`}>
+                  {UNITS.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+                </select>
+                <span className="text-base text-ink-muted">keyin</span>
+              </div>
+            )}
+            <span className="text-sm text-ink-muted">Vaqti kelganda bitim hali shu bosqichda bo'lsagina bajariladi</span>
+          </Field>
+          <Field label="Nomi">
+            <input id={nameId} value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={ACTIONS.find((a) => a.id === d.action)!.verb} className={INPUT} />
+          </Field>
+        </div>
+        <div className="flex flex-col gap-4 min-w-0">
+          <Field label="Nima qilsin">
+            <select value={d.action} onChange={(e) => set({ action: e.target.value as TriggerDraft["action"], action_cfg: defaults(e.target.value as TriggerDraft["action"]) })} className={INPUT}>
+              {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.verb}</option>)}
+            </select>
+          </Field>
+          {d.action === "sms" && <SmsCfg pipeline={pipeline} cfg={d.action_cfg} onChange={cfg} />}
+          {d.action === "task_open" && <TaskCfg cfg={d.action_cfg} onChange={cfg} />}
+          {d.action === "tasks_close" && (
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" onClick={() => cfg({ scope: "all" })} className={choice((d.action_cfg.scope ?? "all") === "all")}>Hammasi</button>
+              <button type="button" onClick={() => cfg({ scope: "trigger" })} className={choice(d.action_cfg.scope === "trigger")}>Faqat trigger ochganlari</button>
+            </div>
+          )}
+          {d.action === "stage_set" && <StageCfg stages={stages} from={d.stage_id} cfg={d.action_cfg} onChange={cfg} />}
+          {d.action === "owner_set" && <OwnerCfg cfg={d.action_cfg} onChange={cfg} />}
+          <label className="flex items-start gap-2.5 text-base text-ink cursor-pointer pt-1">
+            <input type="checkbox" checked={existing} onChange={(e) => setExisting(e.target.checked)} className="mt-1 size-4 accent-[var(--ds-color-accent)]" />
+            <span>Hozirgi bitimlarga ham qo'llash<span className="block text-sm text-ink-muted">Saqlangach nechta bitim va SMS ekani ko'rsatiladi va tasdiq so'raladi</span></span>
+          </label>
+        </div>
+      </div>
+      {error && <p role="alert" className="mt-4 px-3 py-2 rounded-control text-sm font-medium bg-danger-soft text-danger-dark">{error}</p>}
+    </Sheet>
+  )
+}
+
+const defaults = (a: TriggerDraft["action"]): ActionCfg =>
+  a === "task_open" ? { text: "", kind: "call", due: { type: "after", amount: 0, unit: "min" }, assignee: "owner" }
+    : a === "tasks_close" ? { scope: "all" } : a === "owner_set" ? { mode: "round_robin", users: [] } : {}
+
+type CfgProps = { cfg: ActionCfg; onChange: (p: Partial<ActionCfg>) => void }
+
+function TaskCfg({ cfg, onChange }: CfgProps) {
+  const { data: users = [] } = useUsers()
+  const due: TaskDue = cfg.due ?? { type: "after", amount: 0, unit: "min" }
+  const setDue = (p: Partial<TaskDue>) => onChange({ due: { ...due, ...p } })
+  const now = due.type === "after" && !due.amount
+  return (
+    <>
+      <Field label="Vazifa">
+        <div className="flex gap-2">
+          <select value={cfg.kind ?? "call"} onChange={(e) => onChange({ kind: e.target.value as ActionCfg["kind"] })} aria-label="Turi" className={`${INPUT} w-auto`}>
+            {TASK_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+          </select>
+          <input value={cfg.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} placeholder="Masalan: qayta qo'ng'iroq qiling" aria-label="Vazifa matni" className={INPUT} />
+        </div>
+      </Field>
+      <Field label="Muddati">
+        <select value={now ? "now" : due.type} onChange={(e) => {
+          const v = e.target.value
+          setDue(v === "now" ? { type: "after", amount: 0, unit: "min" } : v === "after" ? { type: "after", amount: 1, unit: "day" } : v === "work_hours" ? { type: "work_hours", amount: 1 } : { type: "next_workday", at: "11:00" })
+        }} className={INPUT}>
+          <option value="now">Darhol</option>
+          <option value="work_hours">Ish soati ichida (du–sha 9:00–18:00)</option>
+          <option value="next_workday">Keyingi ish kuni</option>
+          <option value="after">Ma'lum vaqtdan keyin</option>
+        </select>
+        {due.type === "work_hours" && <Amount value={due.amount ?? 1} onChange={(n) => setDue({ amount: n })} suffix="ish soati" />}
+        {due.type === "next_workday" && <input type="time" value={due.at ?? "11:00"} onChange={(e) => setDue({ at: e.target.value || "11:00" })} aria-label="Soati" className={`${INPUT} w-32`} />}
+        {due.type === "after" && !now && (
+          <div className="flex items-center gap-2">
+            <Amount value={due.amount ?? 1} onChange={(n) => setDue({ amount: n })} />
+            <select value={due.unit ?? "day"} onChange={(e) => setDue({ unit: e.target.value as DelayUnit })} aria-label="Birligi" className={`${INPUT} w-auto`}>
+              {UNITS.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+            </select>
+          </div>
+        )}
+      </Field>
+      <Field label="Mas'ul">
+        <select value={cfg.assignee ?? "owner"} onChange={(e) => onChange({ assignee: e.target.value })} className={INPUT}>
+          <option value="owner">Bitim mas'uli</option>
+          {users.filter((u) => u.is_active).map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}
+        </select>
+      </Field>
+    </>
+  )
+}
+
+const Amount = ({ value, onChange, suffix }: { value: number; onChange: (n: number) => void; suffix?: string }) => (
+  <span className="flex items-center gap-2">
+    <input type="number" inputMode="numeric" min={1} max={999} value={value} aria-label="Soni"
+      onChange={(e) => onChange(Math.min(999, Math.max(1, Math.trunc(Number(e.target.value)) || 1)))} className={`${INPUT} w-20`} />
+    {suffix && <span className="text-base text-ink-muted">{suffix}</span>}
+  </span>
+)
+
+function StageCfg({ stages, from, cfg, onChange }: CfgProps & { stages: Stage[]; from: string }) {
+  const lost = stages.find((s) => s.id === cfg.stage_id)?.is_lost
+  return (
+    <>
+      <Field label="Qaysi bosqichga">
+        <select value={cfg.stage_id ?? ""} onChange={(e) => onChange({ stage_id: e.target.value, loss_reason: undefined })} className={INPUT}>
+          <option value="" disabled>Tanlang</option>
+          {stages.filter((s) => s.id !== from).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      </Field>
+      {lost && (
+        <Field label="Yutqazish sababi">
+          <select value={cfg.loss_reason ?? ""} onChange={(e) => onChange({ loss_reason: e.target.value })} className={INPUT}>
+            <option value="" disabled>Tanlang</option>
+            {LOSS_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+          </select>
+        </Field>
+      )}
+    </>
+  )
+}
+
+function OwnerCfg({ cfg, onChange }: CfgProps) {
+  const { data: users = [] } = useUsers()
+  const rr = (cfg.mode ?? "round_robin") === "round_robin"
+  const sel = cfg.users ?? []
+  const list = users.filter((u) => u.is_active && (u.department === "sotuv" || sel.includes(u.id)))
+  return (
+    <>
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" onClick={() => onChange({ mode: "round_robin" })} className={choice(rr)}>Navbat bilan</button>
+        <button type="button" onClick={() => onChange({ mode: "user", users: sel.slice(0, 1) })} className={choice(!rr)}>Aniq xodim</button>
+      </div>
+      <Field label={rr ? "Kimlar o'rtasida" : "Kimga"}>
+        <div className="flex flex-wrap gap-1.5">
+          {list.map((u) => {
+            const on = sel.includes(u.id)
+            return (
+              <button key={u.id} type="button" aria-pressed={on}
+                onClick={() => onChange({ users: rr ? (on ? sel.filter((x) => x !== u.id) : [...sel, u.id]) : [u.id] })}
+                className={`h-9 max-sm:h-11 px-3 rounded-full text-sm font-medium transition-colors ${on ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`}>{u.full_name}</button>
+            )
+          })}
+          {list.length === 0 && <p className="text-sm text-ink-muted">Sotuv bo'limida faol xodim yo'q</p>}
+        </div>
+      </Field>
+    </>
+  )
+}
+
+const SCOPES: { id: "this" | "general" | "all"; label: string }[] = [{ id: "this", label: "Shu tadbir" }, { id: "general", label: "Umumiy" }, { id: "all", label: "Hammasi" }]
+const WARN: Partial<Record<TextScope, string>> = {
+  other: "Bu matn boshqa tadbirga belgilangan. Shu voronkaning mijozlariga boshqa tadbir haqida SMS ketadi.",
+  untagged: "Bu matnga tadbir belgisi qo'yilmagan. Matnda boshqa tadbirning sanasi yoki nomi yo'qligini tekshiring.",
+}
+
+function SmsCfg({ pipeline, cfg, onChange }: CfgProps & { pipeline: Pipeline }) {
+  const { data: texts = [], isLoading } = useTriggerTexts(pipeline.id, true)
+  const { data: events = [] } = useEvents()
+  const { data: users = [] } = useUsers()
+  const sync = useSyncSmsTemplates()
+  const test = useSendTestSms()
+  const [tab, setTab] = useState<"this" | "general" | "all">(pipeline.event_id ? "this" : "all")
+  const [q, setQ] = useState("")
+  const [to, setTo] = useState("")
+  const s = q.trim().toLowerCase()
+  const shown = texts.filter((t) => (tab === "all" || t.scope === tab) && (!s || t.text.toLowerCase().includes(s)))
+  const picked = texts.find((t) => t.id === cfg.template_id)
+  const tag = (t: TriggerText) => t.is_general ? "Umumiy" : t.event_id ? events.find((e) => e.id === t.event_id)?.name ?? "Boshqa tadbir" : "Belgisiz"
+
+  async function pick(t: TriggerText) {
+    const warn = WARN[t.scope]
+    if (warn && !await confirmAction({ title: t.scope === "other" ? "Boshqa tadbirning matni" : "Belgisiz matn", message: warn, confirmLabel: "Baribir tanlash" })) return
+    onChange({ template_id: t.id })
+  }
+  async function sendTest() {
+    try {
+      const r = await test.mutateAsync({ templateId: cfg.template_id!, staffId: to })
+      if (r.dry) toast.info("Sinov rejimi yoqiq", `${r.phone} sinov raqamlari ro'yxatida yo'q — SMS yuborilmadi`)
+      else toast.success("Sinov SMS yuborildi", r.phone)
+    } catch (e) { toast.error("Sinov SMS ketmadi", errorDetail(e)) }
+  }
+
+  return (
+    <Field label="SMS matni (Eskiz tasdiqlagan)">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {SCOPES.map((x) => <button key={x.id} type="button" onClick={() => setTab(x.id)} className={`h-8 px-3 rounded-full text-sm font-medium transition-colors ${tab === x.id ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`}>{x.label}</button>)}
+        <button type="button" onClick={() => sync.mutate(undefined)} disabled={sync.isPending} aria-label="Eskiz'dan yangilash" title="Eskiz'dan yangilash"
+          className="ml-auto size-8 rounded-full flex items-center justify-center text-ink-muted hover:bg-mute-ghost-hover disabled:opacity-40"><ArrowClockwise size={16} className={sync.isPending ? "animate-spin" : ""} /></button>
+      </div>
+      {!pipeline.event_id && <p className="text-sm text-ink-muted">Voronka tadbirga bog'lanmagan. Voronka sozlamalarida bog'lasangiz, o'z tadbirining matnlari birinchi chiqadi.</p>}
+      {texts.length > 6 && (
+        <span className="relative">
+          <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Qidirish…" aria-label="Matn qidirish" className={`${INPUT} pl-9`} />
+        </span>
+      )}
+      <div role="radiogroup" aria-label="SMS matni" className="flex flex-col gap-2 max-h-[38vh] sm:max-h-80 overflow-y-auto overscroll-contain">
+        {isLoading ? <p className="py-6 text-center text-ink-muted">Yuklanmoqda…</p>
+          : shown.length === 0 ? <p className="py-6 text-center text-sm text-ink-muted">{texts.length === 0 ? "Tasdiqlangan, o'zgaruvchisiz matn yo'q. SMS → Shablonlar'da qo'shing." : "Bu bo'limda matn yo'q"}</p>
+          : shown.map((t) => {
+            const on = t.id === cfg.template_id
+            const { parts } = smsParts(t.text)
+            return (
+              <button key={t.id} type="button" role="radio" aria-checked={on} onClick={() => void pick(t)}
+                className={`text-left rounded-control border p-3 flex flex-col gap-1 transition-colors ${on ? "border-line-focus bg-surface-sunken" : "border-line hover:bg-mute-ghost-hover"}`}>
+                <span className="text-sm text-ink-muted">{tag(t)} · {KIND_LABEL[t.kind]} · {t.text.length} belgi, {parts} SMS</span>
+                <span className="text-base text-ink whitespace-pre-line break-words">{t.text}</span>
+              </button>
+            )
+          })}
+      </div>
+      {picked && WARN[picked.scope] && <p className="flex gap-2 text-sm text-warning-text"><Warning size={16} className="shrink-0 mt-0.5" />{WARN[picked.scope]}</p>}
+      <label className="flex items-start gap-2.5 text-base text-ink cursor-pointer pt-1">
+        <input type="checkbox" checked={!!cfg.important} onChange={(e) => onChange({ important: e.target.checked })} className="mt-1 size-4 accent-[var(--ds-color-accent)]" />
+        <span>Muhim SMS<span className="block text-sm text-ink-muted">To'lov tasdig'i, tadbir eslatmasi kabi: kunlik va bitim chegarasiga kirmaydi</span></span>
+      </label>
+      {cfg.template_id && (
+        <div className="flex gap-2">
+          <select value={to} onChange={(e) => setTo(e.target.value)} aria-label="Sinov SMS kimga" className={INPUT}>
+            <option value="">Sinov SMS — xodimni tanlang</option>
+            {users.filter((u) => u.is_active && u.phone).map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}
+          </select>
+          <button type="button" onClick={() => void sendTest()} disabled={!to || test.isPending}
+            className="shrink-0 h-control-md max-sm:h-12 px-4 rounded-full bg-surface-sunken text-ink text-base font-medium hover:bg-surface-sunken-hover disabled:opacity-40">Yuborish</button>
+        </div>
+      )}
+    </Field>
+  )
+}

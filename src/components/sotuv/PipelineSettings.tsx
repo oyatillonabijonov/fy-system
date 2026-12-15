@@ -1,6 +1,7 @@
 import { useId, useState } from "react"
 import { motion } from "framer-motion"
-import { X, Trash, ArrowUp, ArrowDown, Plus, Copy, Check, Globe, TelegramLogo } from "@phosphor-icons/react"
+import { X, Trash, ArrowUp, ArrowDown, Plus, Copy, Check, Globe, TelegramLogo, Lightning, CaretRight } from "@phosphor-icons/react"
+import { Link } from "react-router-dom"
 import { useDialog } from "@/hooks/useDialog"
 import { useMedia } from "@/hooks/useMedia"
 import { sheet, sheetMotion } from "@/components/ui/sheetStyles"
@@ -103,6 +104,12 @@ export function PipelineSettings({ pipeline, stages, onClose, onDeleted }: {
           <LeadIntake pipeline={pipeline} />
           <LeadSharing pipeline={pipeline} onError={onError} />
           <LeadThreshold pipeline={pipeline} onError={onError} />
+
+          <Link to={`/sotuv/triggerlar?p=${pipeline.id}`} className="flex items-center gap-3 p-3 rounded-control bg-surface-sunken hover:bg-surface-sunken-hover transition-colors">
+            <Lightning size={20} className="shrink-0 text-ink-muted" />
+            <span className="flex-1 min-w-0"><span className="block text-base font-medium text-ink">Triggerlar</span><span className="block text-sm text-ink-muted">Bosqichga o'tganda avtomatik SMS, vazifa va boshqalar</span></span>
+            <CaretRight size={16} className="shrink-0 text-ink-muted" />
+          </Link>
 
           <div className="flex flex-col gap-1">
             <span className="text-sm font-medium text-ink-muted mb-1">Bosqichlar</span>
