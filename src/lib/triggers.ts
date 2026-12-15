@@ -109,11 +109,27 @@ export function emptiesQueue(before: TriggerDraft, after: TriggerDraft): boolean
   return !!before.enabled && key(before) !== key(after)
 }
 
-export function draftError(d: TriggerDraft, stages: { id: string; is_lost: boolean }[]): string | null {
+const tashkentDay = (iso: string) => new Date(new Date(iso).getTime() + 5 * 3600_000).toISOString().slice(0, 10)
+/** When a time trigger acts (122's crm_trigger_scan): days from the event's first / last Tashkent day, or the exact moment.
+ *  null = not a time event, or the voronka has no event with a date */
+export function fireAt(t: Pick<TriggerDraft, "event" | "event_cfg">, event?: { date: string | null; end_date: string | null } | null): Date | null {
+  const { days, at } = t.event_cfg
+  if (t.event === "at_datetime") return at ? new Date(`${at}:00+05:00`) : null
+  const day = t.event === "event_before" ? event?.date : t.event === "event_after" ? event?.end_date ?? event?.date : null
+  if (!day || !at || days === undefined) return null
+  const d = new Date(`${tashkentDay(day)}T${at}:00+05:00`)
+  d.setUTCDate(d.getUTCDate() + (t.event === "event_before" ? -days : days))
+  return d
+}
+
+export const isPast = (d: Date, now = Date.now()) => d.getTime() <= now
+
+export function draftError(d: TriggerDraft, stages: { id: string; is_lost: boolean }[], now = Date.now()): string | null {
   const c = d.action_cfg
   const ev = eventOf(d.event)
   if (!d.stage_id && !ev.all) return "Bu voqea uchun bosqichni tanlang"
   if (d.event === "at_datetime" && !d.event_cfg.at) return "Sana va soatni tanlang"
+  if (d.event === "at_datetime" && fireAt(d)!.getTime() <= now) return "Bu sana va soat o'tib ketgan"
   if ((d.event === "event_before" || d.event === "event_after") && (!d.event_cfg.at || !Number.isInteger(d.event_cfg.days))) return "Kun va soatni kiriting"
   if (d.event_cfg.audience === "participants" && d.action !== "sms") return "Tadbir ishtirokchilariga faqat SMS yuboriladi"
   if (d.action === "task_open" && !c.text?.trim()) return "Vazifa matnini yozing"

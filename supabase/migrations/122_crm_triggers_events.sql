@@ -52,7 +52,7 @@ CREATE TRIGGER trigger_crm_trigger_off AFTER UPDATE ON public.crm_triggers
 
 -- ── Runs: for a bitim or for an event's participant (a paying person may have no bitim)
 ALTER TABLE public.crm_trigger_runs
-  ADD COLUMN IF NOT EXISTS participant_id uuid REFERENCES public.event_participants(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS participant_id uuid REFERENCES public.event_participants(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS phone text;
 CREATE INDEX IF NOT EXISTS idx_crm_trigger_runs_participant ON public.crm_trigger_runs (participant_id) WHERE participant_id IS NOT NULL;
 -- a time event fires once per (trigger, due time); worker-only
@@ -77,7 +77,10 @@ BEGIN
   JOIN public.crm_triggers t ON t.pipeline_id = l.pipeline_id AND t.event = p_event AND t.enabled AND t.archived_at IS NULL
     AND (t.stage_id = l.stage_id OR (t.stage_id IS NULL AND NOT COALESCE(l.is_won, false) AND NOT COALESCE(l.is_lost, false)))
   WHERE l.id = p_lead AND t.action IS DISTINCT FROM p_skip_action
-  ON CONFLICT (trigger_id, event_key) DO NOTHING;
+  -- the same event again after it came to nothing (paid in full, voided, paid again): it counts; one that acted doesn't repeat
+  ON CONFLICT (trigger_id, event_key) DO UPDATE
+    SET status = 'pending', due_at = EXCLUDED.due_at, entry_id = EXCLUDED.entry_id, reason = NULL, result = NULL, attempts = 0, started_at = NULL, finished_at = NULL
+    WHERE crm_trigger_runs.status IN ('cancelled', 'skipped');
 END $$;
 
 -- Every hook below swallows its own error: a trigger must never break a payment, a task or a lead coming in.
@@ -125,7 +128,8 @@ DROP TRIGGER IF EXISTS trigger_crm_no_tasks_deleted ON public.crm_tasks;
 CREATE CONSTRAINT TRIGGER trigger_crm_no_tasks_deleted AFTER DELETE ON public.crm_tasks
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NOT OLD.is_done) EXECUTE FUNCTION public.crm_no_tasks_event();
 
--- The owner changed (a trigger's own change never starts another owner change)
+-- The owner changed — to someone: a deleted login empties all its bitimlar at once, which is no event.
+-- A trigger's own change never starts another owner change.
 CREATE OR REPLACE FUNCTION public.crm_owner_event()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
@@ -136,7 +140,7 @@ EXCEPTION WHEN OTHERS THEN RAISE WARNING 'crm_owner_event: %', SQLERRM; RETURN N
 END $$;
 DROP TRIGGER IF EXISTS trigger_crm_owner_event ON public.crm_leads;
 CREATE TRIGGER trigger_crm_owner_event AFTER UPDATE OF responsible_user_id ON public.crm_leads
-  FOR EACH ROW WHEN (OLD.responsible_user_id IS DISTINCT FROM NEW.responsible_user_id) EXECUTE FUNCTION public.crm_owner_event();
+  FOR EACH ROW WHEN (NEW.responsible_user_id IS NOT NULL AND OLD.responsible_user_id IS DISTINCT FROM NEW.responsible_user_id) EXECUTE FUNCTION public.crm_owner_event();
 
 -- The client sent the form again (intake_lead's "Qayta murojaat" feed row)
 CREATE OR REPLACE FUNCTION public.crm_repeat_event()
@@ -224,6 +228,23 @@ BEGIN
     END;
   END LOOP;
   RETURN n;
+END $$;
+
+-- ── 118's claim, in order: UPDATE … RETURNING gives rows in any order, and "no open task" must not overtake the new
+-- stage's own "open a task"
+CREATE OR REPLACE FUNCTION public.crm_trigger_claim(p_limit int DEFAULT 20)
+RETURNS SETOF bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  UPDATE public.crm_trigger_runs SET status = 'failed', reason = '3 urinishdan keyin', finished_at = now()
+  WHERE status = 'running' AND started_at < now() - interval '10 min' AND attempts >= 3;
+  RETURN QUERY
+  WITH got AS (
+    UPDATE public.crm_trigger_runs SET status = 'running', attempts = attempts + 1, started_at = now()
+    WHERE id IN (SELECT id FROM public.crm_trigger_runs
+                 WHERE (status = 'pending' AND due_at <= now()) OR (status = 'running' AND started_at < now() - interval '10 min')
+                 ORDER BY due_at, id LIMIT p_limit FOR UPDATE SKIP LOCKED)
+    RETURNING id, due_at)
+  SELECT got.id FROM got ORDER BY got.due_at, got.id;
 END $$;
 
 -- ── The stage move and the call answer (121's): they cancel only what the stage itself queued
@@ -330,6 +351,13 @@ BEGIN
     v_status := 'skipped'; v_reason := 'Voronka triggerlari o''chiq';
   ELSIF NOT t.enabled OR t.archived_at IS NOT NULL THEN
     v_status := 'skipped'; v_reason := 'Trigger o''chiq';
+  -- Another voronka is another event (and may have triggers off): nothing follows a bitim there
+  ELSIF r.lead_id IS NOT NULL AND l.pipeline_id IS DISTINCT FROM t.pipeline_id THEN
+    v_status := 'skipped'; v_reason := 'Bitim boshqa voronkaga o''tgan';
+  -- The brake: triggers can feed each other in ways no single rule sees (no open task → a task → overdue → close …)
+  ELSIF r.lead_id IS NOT NULL AND (SELECT count(*) FROM public.crm_trigger_runs x WHERE x.lead_id = r.lead_id AND x.trigger_id = r.trigger_id
+                                   AND x.status = 'done' AND x.finished_at > now() - interval '24 hours') >= 5 THEN
+    v_status := 'skipped'; v_reason := 'Aylanib qoldi: 24 soatda 5 martadan ko''p';
   -- Where the bitim is. Stage runs: still in the same entry. All-stages runs: still open. Participant runs have no bitim.
   ELSIF r.entry_id IS NOT NULL AND t.stage_id IS DISTINCT FROM (SELECT stage_id FROM public.crm_lead_stage_entries WHERE id = r.entry_id) THEN
     v_status := 'skipped'; v_reason := 'Trigger o''zgartirildi';
@@ -341,6 +369,10 @@ BEGIN
     v_status := 'skipped'; v_reason := 'Bitim bosqichdan chiqqan';
   ELSIF r.lead_id IS NULL AND t.action <> 'sms' THEN
     v_status := 'skipped'; v_reason := 'Ishtirokchilarga faqat SMS yuboriladi';
+  ELSIF r.lead_id IS NULL AND NOT COALESCE(ep.paid > 0, false) THEN
+    v_status := 'skipped'; v_reason := 'To''lov qaytarilgan';
+  ELSIF r.lead_id IS NULL AND ep.no_show_at IS NOT NULL THEN
+    v_status := 'skipped'; v_reason := 'Qatnashmagan';
   -- What happened may no longer be so
   ELSIF t.event = 'pay_partial' AND NOT COALESCE(ep.paid > 0 AND ep.paid < ep.price AND ep.no_show_at IS NULL, false) THEN
     v_status := 'skipped'; v_reason := 'To''lov to''liq bo''lgan';
@@ -411,7 +443,10 @@ BEGIN
       WHEN 'sms' THEN
         SELECT * INTO tp FROM public.sms_templates WHERE id = (c->>'template_id')::uuid;
         SELECT * INTO cl FROM public.clients WHERE id = COALESCE(l.client_id, ep.contact_id);
-        IF cl.id IS NULL AND l.id IS NULL THEN cl.phone := public.normalize_phone(ep.phone); END IF;   -- a participant without a card
+        IF cl.id IS NULL AND l.id IS NULL THEN   -- a participant without a card: theirs by phone (its "no SMS" counts), else the bare number
+          SELECT * INTO cl FROM public.clients WHERE phone = public.normalize_phone(ep.phone);
+          IF cl.id IS NULL THEN cl.phone := public.normalize_phone(ep.phone); END IF;
+        END IF;
         v_imp := COALESCE((c->>'important')::boolean, false);
         -- what goes out is Eskiz's approved pattern (a moderator may have changed our text), and only a fixed one
         IF tp.id IS NULL OR tp.status <> 'approved' OR tp.hidden OR tp.kind IS NULL OR tp.pattern IS NULL OR tp.pattern ~ '%w|%d' THEN
@@ -468,7 +503,9 @@ BEGIN
       WHEN 'notify_staff' THEN
         v_ids := CASE WHEN COALESCE(c->>'to', 'owner') = 'owner' THEN ARRAY[l.responsible_user_id]
                       ELSE ARRAY(SELECT jsonb_array_elements_text(COALESCE(c->'users', '[]'::jsonb))::uuid) END;
-        SELECT array_agg(telegram_chat_id::text) FILTER (WHERE telegram_chat_id IS NOT NULL), string_agg(full_name, ', ' ORDER BY full_name)
+        SELECT array_agg(telegram_chat_id::text) FILTER (WHERE telegram_chat_id IS NOT NULL),
+               COALESCE(string_agg(full_name, ', ' ORDER BY full_name) FILTER (WHERE telegram_chat_id IS NOT NULL) || COALESCE(' (Start bosmagan: ' || string_agg(full_name, ', ' ORDER BY full_name) FILTER (WHERE telegram_chat_id IS NULL) || ')', ''),
+                        string_agg(full_name, ', ' ORDER BY full_name))
         INTO v_chats, v_names FROM public.profiles WHERE id = ANY (v_ids) AND COALESCE(is_active, true);
         IF v_names IS NULL THEN
           v_status := 'skipped'; v_reason := CASE WHEN COALESCE(c->>'to', 'owner') = 'owner' THEN 'Bitimda mas''ul yo''q' ELSE 'Faol xodim yo''q' END;

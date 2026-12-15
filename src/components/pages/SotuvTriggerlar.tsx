@@ -3,6 +3,7 @@ import { Link, Navigate, useSearchParams } from "react-router-dom"
 import { ArrowLeft, ClockCounterClockwise, Columns, Rows } from "@phosphor-icons/react"
 import { usePipelines, useStages } from "@/hooks/useSotuv"
 import { usePatchTrigger, useSetPipelineTriggers, useTriggers } from "@/hooks/useTriggers"
+import { useEvents } from "@/hooks/useEvents"
 import { useMedia } from "@/hooks/useMedia"
 import { Switch } from "@/components/ui/Switch"
 import { TriggerBoard, type TriggersView } from "@/components/sotuv/TriggerBoard"
@@ -10,7 +11,7 @@ import { TriggerForm } from "@/components/sotuv/TriggerForm"
 import { TriggerHistory } from "@/components/sotuv/TriggerHistory"
 import { confirmAction } from "@/lib/confirm"
 import { toast } from "@/lib/toast"
-import { canEnable, draftError, emptyDraft, type Trigger, type TriggerDraft } from "@/lib/triggers"
+import { canEnable, draftError, emptyDraft, fireAt, isPast, type Trigger, type TriggerDraft } from "@/lib/triggers"
 
 const VIEW_KEY = "fy_triggers_view"
 
@@ -22,6 +23,7 @@ export function SotuvTriggerlar() {
   const pipeline = pipelines.find((p) => p.id === id)
   const { data: stages = [] } = useStages(id)
   const { data: triggers = [], isLoading: loadingTriggers, isError } = useTriggers(id)
+  const { data: events = [] } = useEvents()
   const patch = usePatchTrigger()
   const setAll = useSetPipelineTriggers()
   const phone = useMedia("(width < 64rem)")
@@ -36,7 +38,10 @@ export function SotuvTriggerlar() {
   if (!isLoading && !pipeline) return <Navigate to="/sotuv" replace />
   if (!pipeline) return <p className="py-12 text-center text-ink-muted">Yuklanmoqda…</p>
 
-  function toggle(t: Trigger, on: boolean) {
+  async function toggle(t: Trigger, on: boolean) {
+    // a time that has already passed never comes: say so instead of "yoqildi" and silence
+    const at = on && !t.event_cfg.photos ? fireAt(t, events.find((e) => e.id === pipeline!.event_id)) : null
+    if (at && isPast(at) && !await confirmAction({ title: "Vaqti o'tib ketgan", message: `«${t.name}» ishlashi kerak bo'lgan vaqt o'tgan. Tadbir sanasi o'zgarmasa, u ishlamaydi. Baribir yoqilsinmi?`, confirmLabel: "Yoqish" })) return
     if (on && !canEnable(t)) { toast.error("Avval SMS matnini tanlang"); setDraft(t); return }
     patch.mutate({ id: t.id, enabled: on }, { onSuccess: () => toast.success(on ? "Trigger yoqildi" : "Trigger o'chirildi", on ? undefined : "Navbatdagi amallari bekor bo'ldi") })
   }
@@ -79,7 +84,7 @@ export function SotuvTriggerlar() {
       {loadingTriggers ? <p className="py-12 text-center text-ink-muted">Yuklanmoqda…</p>
         : isError ? <p className="py-12 text-center text-ink-muted">Triggerlar yuklanmadi. Sahifani yangilang.</p> : (
         <div className={pipeline.triggers_enabled ? "" : "opacity-60"}>
-          <TriggerBoard view={shown} stages={stages} triggers={triggers} onToggle={toggle} onOpen={setDraft} onAdd={(s) => setDraft(emptyDraft(s))}
+          <TriggerBoard view={shown} stages={stages} triggers={triggers} onToggle={(t, on) => void toggle(t, on)} onOpen={setDraft} onAdd={(s) => setDraft(emptyDraft(s))}
             onMove={(t, stage_id) => void move(t, stage_id)} />
         </div>
       )}

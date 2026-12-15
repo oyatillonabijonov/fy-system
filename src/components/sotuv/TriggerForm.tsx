@@ -10,10 +10,11 @@ import { TASK_KINDS, type Pipeline, type Stage } from "@/lib/supabase/queries/so
 import { applyToExisting, type TextScope, type TriggerText } from "@/lib/supabase/queries/triggers"
 import { KIND_LABEL } from "@/lib/supabase/queries/sms"
 import { smsParts } from "@/lib/sms"
+import { formatDate } from "@/lib/format"
 import { LOSS_REASONS } from "@/lib/lossReason"
 import { confirmAction } from "@/lib/confirm"
 import { errorDetail, toast } from "@/lib/toast"
-import { ACTIONS, EVENTS, PRESETS, UNITS, actionOf, applyPreset, canEnable, defaultEventCfg, draftError, emptiesQueue, eventOf, type ActionCfg, type DelayUnit, type EventCfg, type TaskDue, type TriggerDraft } from "@/lib/triggers"
+import { ACTIONS, EVENTS, PRESETS, UNITS, actionOf, applyPreset, canEnable, defaultEventCfg, draftError, emptiesQueue, eventOf, fireAt, isPast, type ActionCfg, type DelayUnit, type EventCfg, type TaskDue, type TriggerDraft } from "@/lib/triggers"
 
 const choice = (on: boolean) =>
   `h-control-md max-sm:h-12 px-4 rounded-full text-base font-medium whitespace-nowrap transition-colors ${on ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`
@@ -34,6 +35,7 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
   const cfg = (p: Partial<ActionCfg>) => set({ action_cfg: { ...d.action_cfg, ...p } })
   const isNew = !d.id
   const ev = eventOf(d.event)
+  const { data: events = [] } = useEvents()
   // why "Hozirgi bitimlarga ham" can't be ticked (null = it can)
   const noApply = !pipeline.triggers_enabled ? "Voronkaning umumiy tugmasi o'chiq" : !d.event.startsWith("stage_enter") ? "Bu voqea faqat bundan keyin sodir bo'lganda ishlaydi"
     : !canEnable(d) ? "Avval SMS matnini tanlang" : null
@@ -125,7 +127,7 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
               ))}
             </select>
           </Field>
-          {ev.time ? <TimeCfg event={d.event} cfg={d.event_cfg} linked={!!pipeline.event_id} onChange={(p) => set({ event_cfg: { ...d.event_cfg, ...p } })} /> : <Field label="Qachon bajarilsin">
+          {ev.time ? <TimeCfg event={d.event} cfg={d.event_cfg} linked={!!pipeline.event_id} fires={fireAt(d, events.find((e) => e.id === pipeline.event_id))} onChange={(p) => set({ event_cfg: { ...d.event_cfg, ...p } })} /> : <Field label="Qachon bajarilsin">
             <div className="flex flex-wrap gap-1.5">
               <button type="button" onClick={() => { setCustom(false); set({ delay_amount: 0, delay_unit: "min" }) }} className={choice(!custom && d.delay_amount === 0)}>Darhol</button>
               <button type="button" onClick={() => { setCustom(false); set({ delay_amount: 5, delay_unit: "min" }) }} className={choice(five)}>5 daqiqa</button>
@@ -141,6 +143,7 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
               </div>
             )}
             <span className="text-sm text-ink-muted">{d.stage_id ? "Vaqti kelganda bitim hali shu bosqichda bo'lsagina bajariladi" : "Vaqti kelganda bitim hali ochiq bo'lsagina bajariladi"}</span>
+            {ev.group === "To'lov" && !pipeline.event_id && <span className="text-sm text-warning-text">Voronka tadbirga bog'lanmagan: to'lovni bitimga bog'lab bo'lmaydi, trigger ishlamaydi</span>}
           </Field>}
           <Field label="Nomi">
             <input aria-label="Nomi" value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={actionOf(d.action).verb} className={INPUT} />
@@ -180,7 +183,7 @@ const defaults = (a: TriggerDraft["action"]): ActionCfg =>
 
 /** The clock of a time event: N days before / after the event at a time, or an exact moment; before/after can go to the
  *  event's paying participants instead of the voronka's bitimlar (SMS only) */
-function TimeCfg({ event, cfg, linked, onChange }: { event: TriggerDraft["event"]; cfg: EventCfg; linked: boolean; onChange: (p: Partial<EventCfg>) => void }) {
+function TimeCfg({ event, cfg, linked, fires, onChange }: { event: TriggerDraft["event"]; cfg: EventCfg; linked: boolean; fires: Date | null; onChange: (p: Partial<EventCfg>) => void }) {
   if (event === "at_datetime") {
     return (
       <Field label="Sana va soat">
@@ -197,7 +200,9 @@ function TimeCfg({ event, cfg, linked, onChange }: { event: TriggerDraft["event"
           <Amount min={0} value={cfg.days ?? 1} onChange={(n) => onChange({ days: n })} suffix={before ? "kun oldin," : "kun keyin,"} />
           <span className="w-32 shrink-0"><input type="time" aria-label="Soati" value={cfg.at ?? "11:00"} onChange={(e) => { if (e.target.value) onChange({ at: e.target.value }) }} className={INPUT} /></span>
         </div>
-        <span className="text-sm text-ink-muted">{!linked ? "Voronka tadbirga bog'lanmagan: bog'lanmaguncha bu trigger ishlamaydi" : before ? "Tadbirning birinchi kunidan hisoblanadi" : "Tadbirning oxirgi kunidan hisoblanadi"}</span>
+        {!linked ? <span className="text-sm text-warning-text">Voronka tadbirga bog'lanmagan: bog'lanmaguncha bu trigger ishlamaydi</span>
+          : fires && isPast(fires) && !cfg.photos ? <span className="text-sm text-warning-text">Bu vaqt o'tib ketgan ({fireLabel(fires)}): tadbir sanasi o'zgarmasa, trigger ishlamaydi</span>
+          : <span className="text-sm text-ink-muted">{fires ? `${fireLabel(fires)} da ishlaydi — ` : ""}{before ? "tadbirning birinchi kunidan" : "tadbirning oxirgi kunidan"} hisoblanadi</span>}
       </Field>
       <Field label="Kimga">
         <div className="flex flex-wrap gap-1.5">
@@ -245,6 +250,8 @@ function NotifyCfg({ cfg, onChange }: CfgProps) {
     </>
   )
 }
+
+const fireLabel = (d: Date) => { const s = new Date(d.getTime() + 5 * 3600_000).toISOString(); return `${formatDate(s.slice(0, 10))}, ${s.slice(11, 16)}` }
 
 type CfgProps = { cfg: ActionCfg; onChange: (p: Partial<ActionCfg>) => void }
 

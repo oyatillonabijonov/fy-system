@@ -179,3 +179,86 @@ DO $$ BEGIN
   IF (SELECT paid FROM public.event_participants WHERE id = '9a122000-0000-0000-0000-000000000002') IS DISTINCT FROM 20 THEN RAISE EXCEPTION 'TEST 9 FAILED'; END IF;
   IF has_function_privilege('authenticated', 'public.crm_trigger_scan()', 'execute') THEN RAISE EXCEPTION 'TEST 9 FAILED (API roles can scan)'; END IF;
 END $$;
+
+-- ── Review fixes
+ALTER TABLE public.crm_trigger_runs DROP CONSTRAINT boom;
+UPDATE public.crm_trigger_runs SET status = 'cancelled' WHERE status IN ('pending', 'running');
+UPDATE public.crm_triggers SET archived_at = now() WHERE pipeline_id = 'c1220000-0000-0000-0000-000000000001';
+INSERT INTO public.clients (id, full_name, phone, sms_opt_out) VALUES ('0c122000-0000-0000-0000-000000000004', 'Tort', '+998901220004', false), ('0c122000-0000-0000-0000-000000000005', 'Besh', '+998901220005', true);
+INSERT INTO public.crm_leads (id, name, pipeline_id, stage_id, client_id, responsible_user_id) VALUES
+  ('b1220000-0000-0000-0000-000000000004', 'L4', 'c1220000-0000-0000-0000-000000000001', 'd1220000-0000-0000-0000-00000000000a', '0c122000-0000-0000-0000-000000000004', 'a1220000-0000-0000-0000-000000000002');
+INSERT INTO public.event_participants (id, event_id, contact_id, full_name, phone, price) VALUES
+  ('9a122000-0000-0000-0000-000000000004', 'e1220000-0000-0000-0000-000000000001', '0c122000-0000-0000-0000-000000000004', 'Tort', '+998901220004', 100),
+  ('9a122000-0000-0000-0000-000000000005', 'e1220000-0000-0000-0000-000000000001', NULL, 'Besh', '90 122 00 05', 100);
+INSERT INTO public.crm_triggers (pipeline_id, stage_id, name, event, event_cfg, action, action_cfg, enabled, delay_amount) VALUES
+  ('c1220000-0000-0000-0000-000000000001', NULL, 'r_part', 'pay_partial', '{}', 'task_open', '{"text":"x","kind":"other"}', true, 5),
+  ('c1220000-0000-0000-0000-000000000001', NULL, 'r_full', 'pay_full', '{}', 'task_open', '{"text":"y","kind":"other"}', true, 5),
+  ('c1220000-0000-0000-0000-000000000001', 'd1220000-0000-0000-0000-00000000000a', 'r_owner', 'owner_changed', '{}', 'task_open', '{"text":"z","kind":"other"}', true, 0);
+-- C1: the bitim moved to another voronka (here one with triggers off) before the delay ended: nothing there
+UPDATE public.event_participants SET paid = 10 WHERE id = '9a122000-0000-0000-0000-000000000004';
+UPDATE public.crm_leads SET pipeline_id = 'c1220000-0000-0000-0000-000000000002', stage_id = 'd1220000-0000-0000-0000-0000000000a2' WHERE id = 'b1220000-0000-0000-0000-000000000004';
+DO $$ DECLARE x jsonb; BEGIN
+  x := pg_temp.go('r_part', 4);
+  IF x->>'reason' IS DISTINCT FROM 'Bitim boshqa voronkaga o''tgan' OR EXISTS (SELECT 1 FROM public.crm_tasks WHERE lead_id = 'b1220000-0000-0000-0000-000000000004') THEN RAISE EXCEPTION 'TEST R.C1 FAILED: %', x; END IF;
+END $$;
+UPDATE public.crm_leads SET pipeline_id = 'c1220000-0000-0000-0000-000000000001', stage_id = 'd1220000-0000-0000-0000-00000000000a' WHERE id = 'b1220000-0000-0000-0000-000000000004';
+-- I1: paid by mistake, voided, paid again: the second full payment counts
+UPDATE public.event_participants SET paid = 100 WHERE id = '9a122000-0000-0000-0000-000000000004';
+UPDATE public.event_participants SET paid = 0 WHERE id = '9a122000-0000-0000-0000-000000000004';
+DO $$ DECLARE x jsonb; BEGIN x := pg_temp.go('r_full', 4); IF x->>'reason' IS DISTINCT FROM 'To''lov qaytarilgan' THEN RAISE EXCEPTION 'TEST R.I1 FAILED (setup): %', x; END IF; END $$;
+UPDATE public.event_participants SET paid = 100 WHERE id = '9a122000-0000-0000-0000-000000000004';
+DO $$ DECLARE x jsonb; BEGIN
+  IF pg_temp.n('r_full', 4, 'pending') <> 1 THEN RAISE EXCEPTION 'TEST R.I1 FAILED (paid again)'; END IF;
+  x := pg_temp.go('r_full', 4);
+  IF x->>'status' IS DISTINCT FROM 'done' THEN RAISE EXCEPTION 'TEST R.I1 FAILED: %', x; END IF;
+END $$;
+-- …but one that already acted doesn't act again after a refund and a new payment
+UPDATE public.event_participants SET paid = 0 WHERE id = '9a122000-0000-0000-0000-000000000004';
+UPDATE public.event_participants SET paid = 100 WHERE id = '9a122000-0000-0000-0000-000000000004';
+DO $$ BEGIN IF pg_temp.n('r_full', 4) <> 1 OR pg_temp.n('r_full', 4, 'done') <> 1 THEN RAISE EXCEPTION 'TEST R.I1 FAILED (done twice)'; END IF; END $$;
+-- I2: two triggers feeding each other stop by themselves
+INSERT INTO public.crm_triggers (pipeline_id, name, event, action, action_cfg, enabled) VALUES
+  ('c1220000-0000-0000-0000-000000000001', 'loop1', 'no_open_tasks', 'task_open', '{"text":"l","kind":"other"}', true), ('c1220000-0000-0000-0000-000000000001', 'loop2', 'task_overdue', 'tasks_close', '{}', true);
+DELETE FROM public.crm_tasks WHERE lead_id = 'b1220000-0000-0000-0000-000000000004';
+UPDATE public.crm_triggers SET enabled_at = now() - interval '1 day' WHERE name = 'loop2';
+INSERT INTO public.crm_tasks (lead_id, kind, text, due_date) VALUES ('b1220000-0000-0000-0000-000000000004', 'other', 'start', now() - interval '1 minute');
+-- one worker tick, its own transaction (the "no open task" event comes at COMMIT)
+CREATE FUNCTION pg_temp.tick() RETURNS void LANGUAGE plpgsql AS $f$
+BEGIN
+  UPDATE public.crm_tasks SET due_date = now() - interval '1 second' WHERE lead_id = 'b1220000-0000-0000-0000-000000000004' AND NOT is_done AND due_date > now() - interval '1 second';
+  PERFORM public.crm_trigger_scan();
+  PERFORM public.crm_trigger_execute(c) FROM public.crm_trigger_claim(50) c;
+END $f$;
+SELECT 'SELECT pg_temp.tick();' FROM generate_series(1, 30) \gexec
+DO $$ BEGIN
+  IF (SELECT count(*) FROM public.crm_tasks WHERE lead_id = 'b1220000-0000-0000-0000-000000000004') > 6 THEN RAISE EXCEPTION 'TEST R.I2 FAILED (endless): % tasks', (SELECT count(*) FROM public.crm_tasks WHERE lead_id = 'b1220000-0000-0000-0000-000000000004'); END IF;
+  IF (SELECT count(*) FROM public.crm_trigger_runs WHERE lead_id = 'b1220000-0000-0000-0000-000000000004' AND reason LIKE 'Aylanib%') = 0 THEN RAISE EXCEPTION 'TEST R.I2 FAILED (the brake never worked)'; END IF;
+END $$;
+-- I3: emptying the owner (a colleague's login deleted) is not "owner changed"
+DO $$ DECLARE a int := pg_temp.n('r_owner', 4); BEGIN
+  UPDATE public.crm_leads SET responsible_user_id = NULL WHERE id = 'b1220000-0000-0000-0000-000000000004';
+  IF pg_temp.n('r_owner', 4) <> a THEN RAISE EXCEPTION 'TEST R.I3 FAILED'; END IF;
+  UPDATE public.crm_leads SET responsible_user_id = 'a1220000-0000-0000-0000-000000000001' WHERE id = 'b1220000-0000-0000-0000-000000000004';
+  IF pg_temp.n('r_owner', 4) <> a + 1 THEN RAISE EXCEPTION 'TEST R.I3 FAILED (a real change)'; END IF;
+END $$;
+-- I4: a participant who got the money back, or whose card says "no SMS" (found by phone when the card isn't linked)
+UPDATE public.event_participants SET paid = 100 WHERE id = '9a122000-0000-0000-0000-000000000005';
+INSERT INTO public.crm_triggers (id, pipeline_id, name, event, event_cfg, action, action_cfg, enabled) VALUES
+  ('f1220000-0000-0000-0000-0000000000aa', 'c1220000-0000-0000-0000-000000000001', 'r_after', 'event_after', '{"days":4,"at":"11:00","audience":"participants"}', 'sms', '{"template_id":"71220000-0000-0000-0000-000000000001","important":true}', true);
+SELECT public.crm_queue_participants('f1220000-0000-0000-0000-0000000000aa', 'e1220000-0000-0000-0000-000000000001', now(), now());
+UPDATE public.event_participants SET paid = 0 WHERE id = '9a122000-0000-0000-0000-000000000004';
+CREATE FUNCTION pg_temp.gop(p_phone text) RETURNS jsonb LANGUAGE plpgsql AS $f$ DECLARE v bigint; BEGIN
+  SELECT max(id) INTO v FROM public.crm_trigger_runs WHERE phone = p_phone AND trigger_id = 'f1220000-0000-0000-0000-0000000000aa';
+  UPDATE public.crm_trigger_runs SET status = 'running', attempts = 1, started_at = now() WHERE id = v; RETURN public.crm_trigger_execute(v); END $f$;
+DO $$ DECLARE x jsonb; BEGIN
+  x := pg_temp.gop('+998901220004'); IF x->>'reason' IS DISTINCT FROM 'To''lov qaytarilgan' THEN RAISE EXCEPTION 'TEST R.I4 FAILED (refunded): %', x; END IF;
+  x := pg_temp.gop('+998901220005'); IF x->>'reason' IS DISTINCT FROM 'Mijoz SMS''dan voz kechgan' THEN RAISE EXCEPTION 'TEST R.I4 FAILED (opt-out by phone): %', x; END IF;
+END $$;
+-- minors: the claim hands runs out in order; the message names only those it reached
+INSERT INTO public.crm_trigger_runs (trigger_id, lead_id, event_key, due_at)
+SELECT 'f1220000-0000-0000-0000-0000000000aa', NULL, 'ord:' || i, now() - interval '1 hour' + interval '1 minute' * ((i * 7) % 20) FROM generate_series(1, 20) i;
+DO $$ DECLARE got bigint[]; want bigint[]; BEGIN
+  SELECT array_agg(id ORDER BY due_at, id) INTO want FROM public.crm_trigger_runs WHERE event_key LIKE 'ord:%';
+  SELECT array_agg(c ORDER BY o) INTO got FROM public.crm_trigger_claim(20) WITH ORDINALITY x(c, o);
+  IF got IS DISTINCT FROM want THEN RAISE EXCEPTION 'TEST R.M2 FAILED (order): % %', got, want; END IF;
+END $$;
