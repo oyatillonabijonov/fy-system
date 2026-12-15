@@ -29,9 +29,18 @@ async function login(): Promise<string> {
   return (token = j.data.token)
 }
 
+/** The request may or may not have reached Eskiz (the network failed mid-call): a send must not be repeated blindly */
+export class EskizUnsure extends Error {}
+
 async function eskiz<T = { id?: string }>(path: string, form?: FormData): Promise<T> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await fetch(`${API}/${path}`, { method: form ? "POST" : "GET", headers: { Authorization: `Bearer ${token ?? (await login())}` }, body: form })
+    const auth = `Bearer ${token ?? (await login())}`
+    let res: Response
+    try {
+      res = await fetch(`${API}/${path}`, { method: form ? "POST" : "GET", headers: { Authorization: auth }, body: form })
+    } catch (e) {
+      throw new EskizUnsure(e instanceof Error ? e.message : String(e))
+    }
     if (res.status === 401) { token = null; continue }
     const j = (await res.json().catch(() => ({}))) as T & { message?: string; status?: string }
     if (!res.ok || j.status === "error") throw new Error(`Eskiz ${res.status}: ${String(j.message ?? "").slice(0, 200)}`)
@@ -137,6 +146,24 @@ export function syncTemplates(sql: Sql): Promise<void> {
 let running = false
 let again = false
 
+/** Due messages (095: a scheduled send waits for its time; a cancelled one never goes); at night only any_hour ones */
+export function selectDue(sql: Sql, anyHourOnly: boolean) {
+  return sql<{ id: number; phone: string; text: string }[]>`
+    select m.id, m.phone, m.text from sms_messages m join sms_campaigns c on c.id = m.campaign_id
+    where m.status = 'queued' and c.send_at <= now() and c.cancelled_at is null and (c.any_hour or not ${anyHourOnly})
+    order by m.id limit 50`
+}
+
+/** A failed send: retried up to MAX_ATTEMPTS — except a trigger SMS Eskiz may have taken, which waits as 'check' */
+export async function markFailure(sql: Sql, id: number, err: unknown): Promise<void> {
+  const msg = err instanceof Error ? err.message : String(err)
+  const unsure = err instanceof EskizUnsure
+  await sql`update sms_messages m set attempts = m.attempts + 1, error = ${msg}, updated_at = now(),
+              status = case when ${unsure} and c.trigger_run_id is not null then 'check'
+                            when m.attempts + 1 >= ${MAX_ATTEMPTS} then 'failed' else m.status end
+            from sms_campaigns c where c.id = m.campaign_id and m.id = ${id}`
+}
+
 async function drain(sql: Sql): Promise<void> {
   if (running) { again = true; return }
   running = true
@@ -144,11 +171,8 @@ async function drain(sql: Sql): Promise<void> {
     const callback = `${BASE}/hooks/sms/status?token=${await callbackToken()}`
     do {
       again = false
-      if (!sendingHours()) return
-      // Only what is due (095: a scheduled send waits for its time; a cancelled one never goes)
-      const rows = await sql<{ id: number; phone: string; text: string }[]>`
-        select m.id, m.phone, m.text from sms_messages m join sms_campaigns c on c.id = m.campaign_id
-        where m.status = 'queued' and c.send_at <= now() and c.cancelled_at is null order by m.id limit 50`
+      // Outside 9–21 only trigger SMS (119: any_hour) go; the rest wait for the morning
+      const rows = await selectDue(sql, !sendingHours())
       for (const row of rows) {
         try {
           const form = new FormData()
@@ -160,11 +184,8 @@ async function drain(sql: Sql): Promise<void> {
           await sql`update sms_messages set status = 'sent', eskiz_id = ${r.id ?? null}, sent_at = now(), error = null, updated_at = now()
                     where id = ${row.id}`
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          await sql`update sms_messages set attempts = attempts + 1, error = ${msg}, updated_at = now(),
-                      status = case when attempts + 1 >= ${MAX_ATTEMPTS} then 'failed' else status end
-                    where id = ${row.id}`
-          console.error(`[sms] #${row.id}: ${msg}`)
+          await markFailure(sql, row.id, err)
+          console.error(`[sms] #${row.id}: ${err instanceof Error ? err.message : err}`)
         }
       }
       if (rows.length === 50) again = true
