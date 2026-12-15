@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { CLIENTS_KEY } from "@/hooks/useClients"
 import {
   getSmsRecipients, getEventClientIds, getPipelineClientIds, getSmsTemplates, saveSmsTemplate, submitSmsTemplate, hideSmsTemplate,
-  deleteSmsTemplate, syncSmsTemplates, sendSmsTemplate, cancelSmsCampaign, getSmsCampaigns, getSmsMessages, getClientSms, setSmsOptOut,
+  deleteSmsTemplate, setSmsTemplateTag, syncSmsTemplates, sendSmsTemplate, cancelSmsCampaign, getSmsCampaigns, getSmsMessages, getClientSms, setSmsOptOut,
 } from "@/lib/supabase/queries/sms"
 
 export const SMS_KEY = ["sms"] as const
@@ -33,6 +33,7 @@ export const useSaveSmsTemplate = () =>
 export const useSubmitSmsTemplate = () =>
   useSmsMutation((id: string) => submitSmsTemplate(id).then(() => syncSmsTemplates().catch(() => {})), "Eskiz'ga tasdiqlashga yuborildi")
 export const useHideSmsTemplate = () => useSmsMutation(({ id, hidden }: { id: string; hidden: boolean }) => hideSmsTemplate(id, hidden))
+export const useSetSmsTemplateTag = () => useSmsMutation(setSmsTemplateTag, "Belgi saqlandi")
 export const useDeleteSmsTemplate = () => useSmsMutation((id: string) => deleteSmsTemplate(id), "Shablon o'chirildi")
 export const useSyncSmsTemplates = () => useSmsMutation(() => syncSmsTemplates())
 
