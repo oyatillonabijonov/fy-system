@@ -159,6 +159,15 @@ export function selectDue(sql: Sql, anyHourOnly: boolean) {
 /** A failed send: retried up to MAX_ATTEMPTS — except a trigger SMS Eskiz may have taken, which waits as 'check' */
 export async function markFailure(sql: Sql, id: number, err: unknown): Promise<void> {
   const msg = err instanceof Error ? err.message : String(err)
+  // Advertising may go only 9:00–18:00 (PP-265, 2026), and Eskiz decides by itself what is advertising — even an approved
+  // "service" text. Refused for the hour: the campaign waits for the next morning (09:05, their clock may differ from ours)
+  if (/09:00\D+18:00/.test(msg)) {
+    await sql`with m as (update sms_messages set error = ${msg}, updated_at = now() where id = ${id} returning campaign_id)
+              update sms_campaigns c set send_at = (date_trunc('day', now() at time zone 'Asia/Tashkent' - interval '9 hours 5 minutes')
+                                                    + interval '1 day 9 hours 5 minutes') at time zone 'Asia/Tashkent'
+              from m where c.id = m.campaign_id`
+    return
+  }
   const unsure = err instanceof EskizUnsure
   await sql`update sms_messages m set attempts = m.attempts + 1, error = ${msg}, updated_at = now(),
               status = case when ${unsure} and c.trigger_run_id is not null then 'check'
