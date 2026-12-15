@@ -16,6 +16,7 @@ export interface ActionCfg {
 
 export interface TriggerDraft {
   id?: string
+  enabled?: boolean   // an existing one's state
   stage_id: string
   name: string
   event: TriggerEvent
@@ -66,6 +67,12 @@ export const applyPreset = (d: TriggerDraft, x: Preset): TriggerDraft => ({ ...d
 
 /** An SMS trigger without a chosen text may be saved but not switched on */
 export const canEnable = (d: Pick<TriggerDraft, "action" | "action_cfg">) => d.action !== "sms" || !!d.action_cfg.template_id
+
+/** 118 cancels a trigger's queued runs when anything but its name changes: the user is asked first */
+export function emptiesQueue(before: TriggerDraft, after: TriggerDraft): boolean {
+  const key = (d: TriggerDraft) => JSON.stringify([d.stage_id, d.event, d.delay_amount, d.delay_unit, d.action, d.action_cfg])
+  return !!before.enabled && key(before) !== key(after)
+}
 
 export function draftError(d: TriggerDraft, stages: { id: string; is_lost: boolean }[]): string | null {
   const c = d.action_cfg

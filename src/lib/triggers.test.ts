@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { PRESETS, applyPreset, canEnable, draftError, emptyDraft, whenLabel } from "./triggers"
+import { PRESETS, applyPreset, canEnable, draftError, emptiesQueue, emptyDraft, whenLabel } from "./triggers"
 
 test("when a trigger acts, in words", () => {
   expect(whenLabel(0, "min")).toBe("darhol")
@@ -24,4 +24,12 @@ test("what can't be saved and what can't be switched on", () => {
   expect(draftError({ ...emptyDraft("s"), action: "stage_set", action_cfg: { stage_id: "lost" } }, [{ id: "lost", is_lost: true }])).toBe("Yutqazish sababini tanlang")
   expect(draftError({ ...emptyDraft("s"), action: "stage_set", action_cfg: { stage_id: "lost", loss_reason: "Narx" } }, [{ id: "lost", is_lost: true }])).toBeNull()
   expect(draftError({ ...emptyDraft("s"), action: "owner_set", action_cfg: { mode: "round_robin", users: [] } }, [])).toBe("Xodim tanlang")
+})
+
+test("an edit of a running trigger empties its queue, unless only the name changed", () => {
+  const t = { ...emptyDraft("s"), id: "t", enabled: true, name: "a", action_cfg: { template_id: "x" } }
+  expect(emptiesQueue(t, { ...t, name: "b" })).toBe(false)
+  expect(emptiesQueue(t, { ...t, delay_amount: 3 })).toBe(true)
+  expect(emptiesQueue(t, { ...t, action_cfg: { template_id: "y" } })).toBe(true)
+  expect(emptiesQueue({ ...t, enabled: false }, { ...t, enabled: false, delay_amount: 3 })).toBe(false)
 })

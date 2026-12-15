@@ -40,7 +40,7 @@ export async function applyToExisting(id: string, commit: boolean): Promise<{ le
 }
 
 export type TextScope = "this" | "general" | "other" | "untagged"
-export interface TriggerText { id: string; text: string; eskiz_id: number | null; kind: "promo" | "reminder"; event_id: string | null; is_general: boolean; scope: TextScope }
+export interface TriggerText { id: string; text: string; eskiz_id: number | null; kind: "promo" | "reminder"; event_id: string | null; is_general: boolean; scope: TextScope; ids: string[] }   // ids: every copy of the text in Eskiz
 export async function getTriggerTexts(pipelineId: string): Promise<TriggerText[]> {
   const { data, error } = await db.rpc("trigger_sms_templates", { p_pipeline: pipelineId })
   if (error) throw error

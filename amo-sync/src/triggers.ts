@@ -50,25 +50,34 @@ export function startTriggers(sql: Sql): void {
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type" }
 type TestSms = { template_id?: string; staff_id?: string }
 type Answer = { status: number; body: Record<string, unknown> }
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const TEST_PER_HOUR = 5   // every SMS costs money, and a colleague can write any number into their profile
 
 export async function sendTestSms(sql: Sql, uid: string, b: TestSms, sms: SmsSettings = smsSettings(process.env)): Promise<Answer> {
   const no = (status: number, error: string): Answer => ({ status, body: { error } })
   const [me] = await sql<{ ok: boolean }[]>`select public.has_permission(${uid}, 'sotuv-crmn') as ok`
   if (!me?.ok) return no(403, "Ruxsat yo'q")
+  if (!UUID.test(b?.template_id ?? "") || !UUID.test(b?.staff_id ?? "")) return no(400, "Matn va xodimni tanlang")
   const [t] = await sql<{ id: string; pattern: string; kind: string }[]>`
     select id, pattern, kind from sms_templates
-    where id = ${b.template_id ?? null} and status = 'approved' and not hidden and kind is not null and pattern is not null and pattern !~ '%w|%d'`
+    where id = ${b.template_id!} and status = 'approved' and not hidden and kind is not null and pattern is not null and pattern !~ '%w|%d'`
   if (!t) return no(400, "Shablon yaroqsiz")
-  const [p] = await sql<{ phone: string | null }[]>`select phone from profiles where id = ${b.staff_id ?? null} and is_active`
+  const [p] = await sql<{ phone: string | null }[]>`select phone from profiles where id = ${b.staff_id!} and is_active`
   const phone = smsSettings({ TRIGGER_SMS_TEST_PHONES: p?.phone ?? "" }).testPhones[0]   // the same +998 clean-up
   if (!phone) return no(400, "Xodimning telefon raqami yo'q")
   const dry = sms.dryRun && !sms.testPhones.includes(phone)
   if (!dry) {
-    await sql.begin(async (tx) => {
+    const ok = await sql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtext(${"test_sms:" + uid}))`
+      const [{ n }] = await tx<{ n: number }[]>`
+        select count(*)::int as n from sms_campaigns where created_by = ${uid} and any_hour and trigger_run_id is null and created_at > now() - interval '1 hour'`
+      if (n >= TEST_PER_HOUR) return false
       const [c] = await tx<{ id: string }[]>`insert into sms_campaigns (kind, text, created_by, template_id, any_hour) values (${t.kind}, ${t.pattern}, ${uid}, ${t.id}, true) returning id`
       await tx`insert into sms_messages (campaign_id, phone, text) values (${c.id}, ${phone}, ${t.pattern})`
       await tx`select pg_notify('sms_outbox', ${c.id})`
+      return true
     })
+    if (!ok) return no(429, `Soatiga ko'pi bilan ${TEST_PER_HOUR} ta sinov SMS`)
   }
   return { status: 200, body: { ok: true, dry, phone } }
 }

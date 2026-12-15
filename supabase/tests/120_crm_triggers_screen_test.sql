@@ -78,3 +78,30 @@ DO $$ BEGIN
   IF (SELECT count(*) FROM public.crm_trigger_runs r JOIN public.crm_lead_stage_entries e ON e.id = r.entry_id
       WHERE r.lead_id = 'b1200000-0000-0000-0000-000000000004' AND e.via = 'bulk') IS DISTINCT FROM 1::bigint THEN RAISE EXCEPTION 'TEST 8 FAILED (entry made)'; END IF;
 END $$;
+
+-- review I-1: an edit cancels the queued runs; applying again brings them back (a done or skipped one stays)
+INSERT INTO public.crm_triggers (id, pipeline_id, stage_id, name, event, action, action_cfg, enabled, delay_amount, delay_unit) VALUES
+  ('f1200000-0000-0000-0000-000000000005', 'c1200000-0000-0000-0000-000000000001', 'd1200000-0000-0000-0000-00000000000a', 'Tahrir', 'stage_enter', 'task_open', '{"text":"a","kind":"other"}', true, 2, 'day');
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', 'a1200000-0000-0000-0000-000000000001', false);
+SELECT public.crm_trigger_apply_existing('f1200000-0000-0000-0000-000000000005', true);
+UPDATE public.crm_triggers SET delay_amount = 3 WHERE id = 'f1200000-0000-0000-0000-000000000005';
+DO $$
+DECLARE x jsonb; r public.crm_trigger_runs;
+BEGIN
+  IF (SELECT status FROM public.crm_trigger_runs WHERE trigger_id = 'f1200000-0000-0000-0000-000000000005') IS DISTINCT FROM 'cancelled' THEN RAISE EXCEPTION 'TEST 9 FAILED (setup)'; END IF;
+  x := public.crm_trigger_apply_existing('f1200000-0000-0000-0000-000000000005', false);
+  IF x->>'leads' IS DISTINCT FROM '1' THEN RAISE EXCEPTION 'TEST 9 FAILED (a cancelled run hides the bitim): %', x; END IF;
+  x := public.crm_trigger_apply_existing('f1200000-0000-0000-0000-000000000005', true);
+  SELECT * INTO r FROM public.crm_trigger_runs WHERE trigger_id = 'f1200000-0000-0000-0000-000000000005';
+  IF x->>'leads' IS DISTINCT FROM '1' OR r.status IS DISTINCT FROM 'pending' OR r.reason IS NOT NULL OR r.due_at < now() + interval '2 days 23 hours'
+  THEN RAISE EXCEPTION 'TEST 9 FAILED (revived with the new delay): % %', x, to_jsonb(r); END IF;
+END $$;
+-- review I-4: the voronka switch off says so, not "switch the trigger on"
+SELECT public.set_pipeline_triggers('c1200000-0000-0000-0000-000000000001', false);
+DO $$ DECLARE ok boolean := false; BEGIN
+  BEGIN PERFORM public.crm_trigger_apply_existing('f1200000-0000-0000-0000-000000000005', true);
+  EXCEPTION WHEN OTHERS THEN ok := SQLERRM LIKE '%umumiy tugmasi%'; END;
+  IF NOT ok THEN RAISE EXCEPTION 'TEST 10 FAILED (voronka switch message)'; END IF;
+END $$;
+RESET ROLE;

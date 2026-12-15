@@ -56,7 +56,7 @@ function Columns({ stages, triggers, onToggle, onOpen, onAdd, onMove }: Props) {
                           {(drag, dragSnap) => (
                             // A div, not a button: Space must reach the drag handle, Enter opens
                             <div ref={drag.innerRef} {...drag.draggableProps} {...drag.dragHandleProps} onClick={() => onOpen(t)}
-                              onKeyDown={(e) => { if (e.key === "Enter") onOpen(t) }}
+                              onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen(t) }}
                               className={`rounded-control bg-surface px-3 py-2.5 flex flex-col gap-1 cursor-pointer transition-colors hover:bg-surface-raised ${dragSnap.isDragging ? "ring-1 ring-line" : ""}`}>
                               <span className="flex items-center gap-2 text-sm text-ink-muted">
                                 <I size={16} className="shrink-0" /><span className="flex-1">{actionOf(t.action).label}</span>
