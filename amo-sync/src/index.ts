@@ -25,6 +25,7 @@ import { seedGroups } from "./groups"
 import { startSms } from "./sms"
 import { startTgAccounts, tgEnabled } from "./tguser/accounts"
 import { startTgSchedules } from "./tguser/schedules"
+import { startTriggers } from "./triggers"
 
 const env = (k: string, d?: string): string => {
   const v = process.env[k] ?? d
@@ -71,6 +72,7 @@ if (process.argv.includes("--once")) {
   startFyApp(sql)
   startIntakeAlert(sql)
   await startSms(sql).catch((e) => console.error(`[sms] ${e instanceof Error ? e.message : e}`))
+  startTriggers(sql)
   if (tgEnabled()) { await startTgAccounts(sql).catch((e) => console.error(`[tg] ${e instanceof Error ? e.message : e}`)); startTgSchedules(sql) }
   else console.log("[tg] TELEGRAM_API_ID/HASH yo'q — Telegram widget o'chiq")
   for (;;) {
