@@ -126,6 +126,8 @@ export async function getStages(pipelineId: string): Promise<Stage[]> {
 // Every row carries both flags: a bulk insert sends NULL, not the DEFAULT, for a missing key (078)
 const DEFAULT_STAGES = [
   { name: "Yangi lid", color: "#378ADD", is_won: false, is_lost: false },
+  // the name turns on "qo'ng'iroq natijasi so'ralsin" by itself (crm_stage_ask_default, 121)
+  { name: "Qayta aloqa", color: "#D85A30", is_won: false, is_lost: false },
   { name: "Bog'lanildi", color: "#BA7517", is_won: false, is_lost: false },
   { name: "Uchrashuv", color: "#7F77DD", is_won: false, is_lost: false },
   { name: "Taklif yuborildi", color: "#D4537E", is_won: false, is_lost: false },

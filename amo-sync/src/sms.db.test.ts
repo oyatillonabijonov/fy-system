@@ -44,3 +44,15 @@ run("an unsure Eskiz call on a trigger message is 'check' (never resent); a manu
   expect(t.status).toBe("check")
   expect((await selectDue(sql!, false)).map((m) => m.id)).toEqual([manualMsg])
 })
+
+// PP-265 (2026): Eskiz refuses what it takes for advertising between 18:00 and 09:00 — wait for the morning, don't burn the tries
+run("an SMS refused for the hour waits for 09:05 Tashkent with its tries kept", async () => {
+  const before = await sql!<{ attempts: number }[]>`select attempts from sms_messages where id = ${manualMsg}`
+  for (let i = 0; i < 4; i++) await markFailure(sql!, manualMsg, new Error("Eskiz 400: Рекламные SMS можно отправлять только с 09:00 до 18:00 по ташкентскому времени (ПП-265 от 15.07.2026)."))
+  const [m] = await sql!<{ status: string; attempts: number; at: string; ahead: boolean }[]>`
+    select m.status, m.attempts, to_char(c.send_at at time zone 'Asia/Tashkent', 'HH24:MI') as at,
+           c.send_at > now() and c.send_at <= now() + interval '24 hours 5 minutes' as ahead
+    from sms_messages m join sms_campaigns c on c.id = m.campaign_id where m.id = ${manualMsg}`
+  expect(m).toEqual({ status: "queued", attempts: before[0].attempts, at: "09:05", ahead: true })
+  expect((await selectDue(sql!, false)).map((x) => x.id)).not.toContain(manualMsg)
+})
