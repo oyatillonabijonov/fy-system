@@ -4,6 +4,7 @@ import { sourceLabel, type Lead, type Stage } from "@/lib/supabase/queries/sotuv
 import { formatNumber } from "@/lib/format"
 import { Pager, usePaged } from "@/components/ui/Pager"
 import { PersonDot } from "@/components/vazifalar/pickers"
+import { CallResultButton } from "./CallResultButton"
 import { ChipCount, EmptyNote, NoTaskChip, RowCall, SECTION, StageDot, TaskChip, chip } from "./ui"
 import { useTgUnread } from "@/hooks/useTelegram"
 import { TgBadge } from "@/components/telegram/TgBadge"
@@ -94,6 +95,7 @@ function DealCard({ lead: l, stage, today, onOpen }: { lead: Lead; stage: Stage;
             ? <span className="text-sm text-ink-muted">{stage.name}{l.closed_at ? ` · ${new Date(l.closed_at).toLocaleDateString("ru-RU")}` : ""}</span>
             : l.next_task ? <TaskChip lg kind={l.next_task.kind} due={l.next_task.due_date} today={today} /> : <NoTaskChip lg />}
         </div>
+        {stage.ask_call_result && <CallResultButton lead={l} className="h-8 px-3 gap-1.5 text-sm bg-surface active:opacity-80" />}
         {l.price > 0 && <span className="shrink-0 text-base font-semibold text-ink tabular-nums">{formatNumber(l.price)}</span>}
       </div>
     </article>

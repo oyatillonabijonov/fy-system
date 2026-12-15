@@ -53,6 +53,7 @@ function Row({ r, today }: { r: TriggerRun; today: string }) {
         <span className="block text-base text-ink break-words">
           <span className="font-medium">{r.trigger.name}</span>
           {r.lead && <> · <Link to={`/sotuv/bitim/${r.lead.id}`} className="text-ink-muted hover:text-ink underline underline-offset-2">{r.lead.name}</Link></>}
+          {!r.lead && r.participant && <span className="text-ink-muted"> · {r.participant.full_name}</span>}
         </span>
         <span className={`block text-sm ${s.cls}`}>
           {s.label}{r.result?.dry_run ? " (sinov rejimi)" : ""}{r.reason ? ` — ${r.reason}` : ""}

@@ -4,7 +4,7 @@ import type { Trigger, TriggerDraft } from "@/lib/triggers"
 
 // ponytail: untyped client until `bun run gen:types` picks up migrations 118–120
 const db = supabase as unknown as SupabaseClient
-const COLS = "id, pipeline_id, stage_id, name, event, delay_amount, delay_unit, action, action_cfg, enabled, position"
+const COLS = "id, pipeline_id, stage_id, name, event, event_cfg, delay_amount, delay_unit, action, action_cfg, enabled, position"
 
 export async function getTriggers(pipelineId: string): Promise<Trigger[]> {
   const { data, error } = await db.from("crm_triggers").select(COLS).eq("pipeline_id", pipelineId).is("archived_at", null).order("position").order("created_at")
@@ -14,14 +14,14 @@ export async function getTriggers(pipelineId: string): Promise<Trigger[]> {
 
 /** New triggers are saved off (118's default); returns the id */
 export async function saveTrigger(d: TriggerDraft & { pipeline_id: string }): Promise<string> {
-  const row = { pipeline_id: d.pipeline_id, stage_id: d.stage_id, name: d.name.trim(), event: d.event, delay_amount: d.delay_amount, delay_unit: d.delay_unit, action: d.action, action_cfg: d.action_cfg }
+  const row = { pipeline_id: d.pipeline_id, stage_id: d.stage_id, name: d.name.trim(), event: d.event, event_cfg: d.event_cfg, delay_amount: d.delay_amount, delay_unit: d.delay_unit, action: d.action, action_cfg: d.action_cfg }
   const q = d.id ? db.from("crm_triggers").update(row).eq("id", d.id) : db.from("crm_triggers").insert(row)
   const { data, error } = await q.select("id").single()
   if (error) throw error
   return (data as { id: string }).id
 }
 
-export async function patchTrigger(id: string, patch: Partial<{ enabled: boolean; stage_id: string; archived_at: string }>): Promise<void> {
+export async function patchTrigger(id: string, patch: Partial<{ enabled: boolean; stage_id: string | null; archived_at: string }>): Promise<void> {
   const { error } = await db.from("crm_triggers").update(patch).eq("id", id)
   if (error) throw error
 }
@@ -62,12 +62,12 @@ export async function sendTestSms(v: { templateId: string; staffId: string }): P
 export type RunStatus = "pending" | "running" | "done" | "skipped" | "cancelled" | "failed" | "check"
 export interface TriggerRun {
   id: number; status: RunStatus; reason: string | null; due_at: string; finished_at: string | null; result: { dry_run?: boolean } | null
-  trigger: { name: string; action: Trigger["action"] }; lead: { id: string; name: string } | null
+  trigger: { name: string; action: Trigger["action"] }; lead: { id: string; name: string } | null; participant: { full_name: string } | null
 }
 export const RUNS_PAGE = 20
 export async function getTriggerRuns(pipelineId: string, page: number): Promise<{ rows: TriggerRun[]; total: number }> {
   const { data, error, count } = await db.from("crm_trigger_runs")
-    .select("id, status, reason, due_at, finished_at, result, trigger:crm_triggers!inner(name, action, pipeline_id), lead:crm_leads(id, name)", { count: "exact" })
+    .select("id, status, reason, due_at, finished_at, result, trigger:crm_triggers!inner(name, action, pipeline_id), lead:crm_leads(id, name), participant:event_participants(full_name)", { count: "exact" })
     .eq("trigger.pipeline_id", pipelineId).order("id", { ascending: false }).range(page * RUNS_PAGE, page * RUNS_PAGE + RUNS_PAGE - 1)
   if (error) throw error
   return { rows: data as unknown as TriggerRun[], total: count ?? 0 }

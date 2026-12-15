@@ -1,14 +1,15 @@
 import { useState } from "react"
 import { DragDropContext, Droppable, Draggable, type DropResult } from "@hello-pangea/dnd"
-import { Phone, Plus } from "@phosphor-icons/react"
+import { Plus } from "@phosphor-icons/react"
 import { EdgeScroll } from "@/components/ui/EdgeScroll"
 import { sourceLabel, type Lead, type Stage } from "@/lib/supabase/queries/sotuv"
-import { useRecordCallResult, useUpdateLead } from "@/hooks/useSotuv"
+import { useUpdateLead } from "@/hooks/useSotuv"
 import { askLossReason } from "@/lib/lossReason"
 import { askCallResult } from "@/lib/callResult"
 import { addDays, dueLabel } from "@/components/vazifalar/pickers"
 import { tashkentClock, tashkentToday } from "@/lib/period"
 import { formatNumber } from "@/lib/format"
+import { CallResultButton } from "./CallResultButton"
 import { TaskChip, NoTaskChip, StageDot, shortMoney } from "./ui"
 import { useTgUnread } from "@/hooks/useTelegram"
 import { TgBadge } from "@/components/telegram/TgBadge"
@@ -30,7 +31,6 @@ export function Board({ stages, leads, today, onOpen, onAdd }: {
   onAdd: (stageId: string) => void
 }) {
   const update = useUpdateLead()
-  const record = useRecordCallResult()
   const { byLead: tgUnread } = useTgUnread()
 
   const [dragging, setDragging] = useState(false)
@@ -101,11 +101,7 @@ export function Board({ stages, leads, today, onOpen, onAdd }: {
                               {open && (l.next_task ? <TaskChip onGrey kind={l.next_task.kind} due={l.next_task.due_date} today={today} /> : <NoTaskChip />)}
                               {l.price > 0 && <span className="text-sm text-ink-muted tabular-nums">{shortMoney(l.price)}</span>}
                               <TgBadge n={tgUnread.get(l.id) ?? 0} icon />
-                              {s.ask_call_result && (
-                                <button type="button" onKeyDown={(e) => e.stopPropagation()}
-                                  onClick={async (e) => { e.stopPropagation(); const call = await askCallResult(l.client?.full_name ?? l.name); if (call) record.mutate({ id: l.id, call }) }}
-                                  className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-sm bg-surface-sunken text-ink hover:bg-surface-sunken-hover whitespace-nowrap"><Phone size={12} weight="bold" />Qo'ng'iroq natijasi</button>
-                              )}
+                              {s.ask_call_result && <CallResultButton lead={l} className="h-6 px-2 gap-1 text-sm bg-surface-sunken hover:bg-surface-sunken-hover" />}
                             </div>
                           </div>
                         )}

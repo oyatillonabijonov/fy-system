@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { PRESETS, applyPreset, canEnable, draftError, emptiesQueue, emptyDraft, whenLabel } from "./triggers"
+import { PRESETS, applyPreset, canEnable, cardWhen, draftError, emptiesQueue, emptyDraft, whenLabel } from "./triggers"
 
 test("when a trigger acts, in words", () => {
   expect(whenLabel(0, "min")).toBe("darhol")
@@ -32,4 +32,25 @@ test("an edit of a running trigger empties its queue, unless only the name chang
   expect(emptiesQueue(t, { ...t, delay_amount: 3 })).toBe(true)
   expect(emptiesQueue(t, { ...t, action_cfg: { template_id: "y" } })).toBe(true)
   expect(emptiesQueue({ ...t, enabled: false }, { ...t, enabled: false, delay_amount: 3 })).toBe(false)
+})
+
+test("the card says when, for every kind of event", () => {
+  const t = { delay_amount: 0, delay_unit: "min" as const, event_cfg: {} }
+  expect(cardWhen({ ...t, event: "stage_enter", delay_amount: 2, delay_unit: "day" })).toBe("2 kundan keyin")
+  expect(cardWhen({ ...t, event: "pay_full" })).toBe("To'liq to'langanda · darhol")
+  expect(cardWhen({ ...t, event: "event_before", event_cfg: { days: 1, at: "11:00" } })).toBe("1 kun oldin, 11:00")
+  expect(cardWhen({ ...t, event: "event_after", event_cfg: { days: 0, at: "18:00" } })).toBe("tadbir tugagan kuni, 18:00")
+  expect(cardWhen({ ...t, event: "at_datetime", event_cfg: { at: "2026-12-20T10:00" } })).toBe("20-dek, 10:00")
+})
+
+test("the all-stages column takes only payment, task and time events; participants get only SMS", () => {
+  const all = emptyDraft(null)
+  expect(all.event).toBe("pay_full")
+  expect(draftError({ ...all, event: "stage_enter" }, [])).toBe("Bu voqea uchun bosqichni tanlang")
+  expect(draftError({ ...all, event: "event_after", event_cfg: { days: 4, at: "11:00", audience: "participants" }, action: "task_open", action_cfg: { text: "x" } }, [])).toBe("Tadbir ishtirokchilariga faqat SMS yuboriladi")
+  expect(draftError({ ...all, event: "at_datetime" }, [])).toBe("Sana va soatni tanlang")
+  expect(draftError({ ...all, action: "notify_staff", action_cfg: { to: "users", text: "x", users: [] } }, [])).toBe("Xodim tanlang")
+  // a preset for a stage event opened from that column lands in the first stage; a payment/time one stays
+  expect(applyPreset(all, PRESETS.find((p) => p.name === "Bog'lana olmadik")!, "s1").stage_id).toBe("s1")
+  expect(applyPreset(all, PRESETS.find((p) => p.name === "Tadbir eslatmasi")!, "s1").stage_id).toBeNull()
 })

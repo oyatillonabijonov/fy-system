@@ -40,7 +40,7 @@ export function SotuvTriggerlar() {
     if (on && !canEnable(t)) { toast.error("Avval SMS matnini tanlang"); setDraft(t); return }
     patch.mutate({ id: t.id, enabled: on }, { onSuccess: () => toast.success(on ? "Trigger yoqildi" : "Trigger o'chirildi", on ? undefined : "Navbatdagi amallari bekor bo'ldi") })
   }
-  async function move(t: Trigger, stage_id: string) {
+  async function move(t: Trigger, stage_id: string | null) {
     const err = draftError({ ...t, stage_id }, stages)
     if (err) { toast.error("Ko'chirib bo'lmadi", err); return }
     if (t.enabled && !await confirmAction({ title: "Trigger ko'chirilsinmi?", message: `«${t.name}» boshqa bosqichda ishlaydi, navbatda turgan amallari bekor bo'ladi.`, confirmLabel: "Ko'chirish" })) return
