@@ -333,47 +333,79 @@ BEGIN
   RETURN jsonb_build_object('status', v_status, 'reason', v_reason, 'result', v_res);
 END $$;
 
--- ── "Hozirgi bitimlarga ham qo'llash" (120's; added: in an asking stage only the unanswered, runs keyed by the answer)
+-- ── "Hozirgi bitimlarga ham qo'llash" (120's, reworked after its review):
+--   a cancelled run (the trigger was edited or switched off) doesn't count as "had it" — applying again revives it;
+--   in an asking stage only the unanswered; the bitimlar are locked, so one moving away meanwhile is left out;
+--   the voronka switch off has its own message.
 CREATE OR REPLACE FUNCTION public.crm_trigger_apply_existing(p_trigger uuid, p_commit boolean)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE t public.crm_triggers; n int; v_ask boolean;
+DECLARE t public.crm_triggers; n int := 0; v_ask boolean; b record; v_entry bigint;
 BEGIN
   IF NOT public.has_permission(auth.uid(), 'sotuv-crmn') THEN
     RAISE EXCEPTION 'Ruxsat yo''q' USING ERRCODE = 'insufficient_privilege';
   END IF;
   SELECT * INTO t FROM public.crm_triggers WHERE id = p_trigger AND archived_at IS NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'Trigger topilmadi' USING ERRCODE = 'no_data_found'; END IF;
-  IF p_commit AND NOT (t.enabled AND EXISTS (SELECT 1 FROM public.crm_pipelines WHERE id = t.pipeline_id AND triggers_enabled)) THEN
-    RAISE EXCEPTION 'Avval triggerni yoqing' USING ERRCODE = 'check_violation';
+  IF p_commit THEN
+    IF NOT EXISTS (SELECT 1 FROM public.crm_pipelines WHERE id = t.pipeline_id AND triggers_enabled) THEN
+      RAISE EXCEPTION 'Voronkaning umumiy tugmasi o''chiq — avval uni yoqing' USING ERRCODE = 'check_violation';
+    END IF;
+    IF NOT t.enabled THEN RAISE EXCEPTION 'Avval triggerni yoqing' USING ERRCODE = 'check_violation'; END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('trigger_apply:' || t.id, 0));
+    PERFORM 1 FROM public.crm_leads WHERE stage_id = t.stage_id ORDER BY id FOR UPDATE;
   END IF;
-
   IF t.event NOT IN ('stage_enter', 'stage_enter_or_create') THEN RETURN jsonb_build_object('leads', 0, 'sms', 0); END IF;
   SELECT ask_call_result INTO v_ask FROM public.crm_stages WHERE id = t.stage_id;
-  CREATE TEMP TABLE IF NOT EXISTS _apply (entry_id bigint, lead_id uuid, entered_at timestamptz) ON COMMIT DROP;
-  TRUNCATE _apply;
-  INSERT INTO _apply
-  SELECT e.id, l.id, COALESCE(e.entered_at, l.stage_changed_at, l.created_at)
-  FROM public.crm_leads l
-  LEFT JOIN LATERAL (SELECT id, stage_id, entered_at FROM public.crm_lead_stage_entries WHERE lead_id = l.id ORDER BY id DESC LIMIT 1) e ON true
-  WHERE l.stage_id = t.stage_id
-    AND (e.id IS NULL OR (e.stage_id = t.stage_id
-         AND NOT EXISTS (SELECT 1 FROM public.crm_trigger_runs r WHERE r.trigger_id = t.id AND (r.event_key = 'entry:' || e.id OR r.event_key LIKE 'entry:' || e.id || ':%'))))
-    -- 121: a stage that asks for the call result: only those who didn't answer the last call
-    AND (NOT COALESCE(v_ask, false) OR (SELECT c.answer FROM public.crm_call_results c WHERE c.entry_id = e.id ORDER BY c.id DESC LIMIT 1) = 'no_answer');
-  SELECT count(*) INTO n FROM _apply;
 
-  IF p_commit THEN
-    -- a bitim from before 118 has no entry row yet: give it one, dated when it entered the stage
-    WITH made AS (
-      INSERT INTO public.crm_lead_stage_entries (lead_id, stage_id, entered_at, via)
-      SELECT lead_id, t.stage_id, entered_at, 'bulk' FROM _apply WHERE entry_id IS NULL RETURNING id, lead_id)
-    UPDATE _apply a SET entry_id = made.id FROM made WHERE made.lead_id = a.lead_id;
-    INSERT INTO public.crm_trigger_runs (trigger_id, lead_id, entry_id, event_key, due_at)
-    SELECT t.id, a.lead_id, a.entry_id, 'entry:' || a.entry_id,
-           greatest(now(), a.entered_at + public.crm_trigger_delay(t.delay_amount, t.delay_unit))
-    FROM _apply a
-    ON CONFLICT (trigger_id, event_key) DO NOTHING;
-    GET DIAGNOSTICS n = ROW_COUNT;
-  END IF;
+  FOR b IN
+    SELECT l.id AS lead_id, e.id AS entry_id, COALESCE(e.entered_at, l.stage_changed_at, l.created_at) AS entered_at
+    FROM public.crm_leads l
+    LEFT JOIN LATERAL (SELECT id, stage_id, entered_at FROM public.crm_lead_stage_entries WHERE lead_id = l.id ORDER BY id DESC LIMIT 1) e ON true
+    WHERE l.stage_id = t.stage_id
+      AND (e.id IS NULL OR (e.stage_id = t.stage_id
+           AND NOT EXISTS (SELECT 1 FROM public.crm_trigger_runs r WHERE r.trigger_id = t.id AND r.status <> 'cancelled'
+                           AND (r.event_key = 'entry:' || e.id OR r.event_key LIKE 'entry:' || e.id || ':%'))))
+      AND (NOT COALESCE(v_ask, false) OR (SELECT c.answer FROM public.crm_call_results c WHERE c.entry_id = e.id ORDER BY c.id DESC LIMIT 1) = 'no_answer')
+  LOOP
+    n := n + 1;
+    IF p_commit THEN
+      v_entry := b.entry_id;
+      IF v_entry IS NULL THEN   -- a bitim from before 118: its entry row, dated when it entered the stage
+        INSERT INTO public.crm_lead_stage_entries (lead_id, stage_id, entered_at, via) VALUES (b.lead_id, t.stage_id, b.entered_at, 'bulk') RETURNING id INTO v_entry;
+      END IF;
+      INSERT INTO public.crm_trigger_runs (trigger_id, lead_id, entry_id, event_key, due_at)
+      VALUES (t.id, b.lead_id, v_entry, 'entry:' || v_entry, greatest(now(), b.entered_at + public.crm_trigger_delay(t.delay_amount, t.delay_unit)))
+      ON CONFLICT (trigger_id, event_key) DO UPDATE
+        SET status = 'pending', due_at = EXCLUDED.due_at, reason = NULL, result = NULL, attempts = 0, started_at = NULL, finished_at = NULL
+        WHERE crm_trigger_runs.status = 'cancelled';
+    END IF;
+  END LOOP;
   RETURN jsonb_build_object('leads', n, 'sms', CASE WHEN t.action = 'sms' THEN n ELSE 0 END);
 END $$;
+
+-- ── The trigger form's texts (119's; added: ids = every copy of the text, so a trigger holding any copy is recognised)
+DROP FUNCTION IF EXISTS public.trigger_sms_templates(uuid);
+CREATE FUNCTION public.trigger_sms_templates(p_pipeline uuid)
+RETURNS TABLE (id uuid, text text, eskiz_id int, kind text, event_id uuid, is_general boolean, scope text, ids uuid[])
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = public, pg_temp AS $$
+  WITH ev AS (SELECT event_id FROM public.crm_pipelines WHERE id = p_pipeline),
+  ok AS (
+    SELECT t.*, public.sms_text_key(t.pattern) AS key
+    FROM public.sms_templates t
+    WHERE t.status = 'approved' AND NOT t.hidden AND t.kind IS NOT NULL AND t.pattern IS NOT NULL AND t.pattern !~ '%w|%d'
+  ),
+  one AS (
+    SELECT DISTINCT ON (o.key) o.id, o.pattern AS text, o.eskiz_id, o.kind, o.event_id, o.is_general,
+           (SELECT array_agg(x.id) FROM ok x WHERE x.key = o.key) AS ids
+    FROM ok o ORDER BY o.key, (o.kind = 'reminder') DESC, o.eskiz_id NULLS LAST, o.created_at
+  )
+  SELECT o.id, o.text, o.eskiz_id, o.kind, o.event_id, o.is_general,
+         CASE WHEN o.is_general THEN 'general' WHEN o.event_id IS NULL THEN 'untagged'
+              WHEN o.event_id = (SELECT event_id FROM ev) THEN 'this' ELSE 'other' END,
+         o.ids
+  FROM one o
+  ORDER BY CASE WHEN o.is_general THEN 2 WHEN o.event_id IS NULL THEN 4
+                WHEN o.event_id = (SELECT event_id FROM ev) THEN 1 ELSE 3 END, o.text
+$$;
+REVOKE ALL ON FUNCTION public.trigger_sms_templates(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.trigger_sms_templates(uuid) TO authenticated;

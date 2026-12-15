@@ -257,3 +257,9 @@ BEGIN
   x := pg_temp.go2('10', 'a9', false);
   IF x->>'status' IS DISTINCT FROM 'done' OR (x->'result'->>'campaign_id') IS NULL THEN RAISE EXCEPTION 'TEST R.1 FAILED (dry run counted as sent): %', x; END IF;
 END $$;
+
+-- part 3 review I-6: the picker names every copy of a text, so a trigger holding any of them is recognised
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.trigger_sms_templates('c1190000-0000-0000-0000-000000000001') t
+                 WHERE t.id = '71190000-0000-0000-0000-000000000001' AND '71190000-0000-0000-0000-000000000011' = ANY (t.ids)) THEN RAISE EXCEPTION 'TEST 3.6 FAILED (twin ids)'; END IF;
+END $$;

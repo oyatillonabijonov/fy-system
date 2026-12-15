@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
+import type { CallAnswer } from "@/lib/callResult"
 import { pickCallbacks, type Callback, type CallbackRow } from "@/lib/phoneCall"
 import { supabase } from "../client"
 
@@ -20,6 +21,8 @@ export interface Stage {
   is_lost: boolean
   /** 101: Telegram template offered when a bitim enters this stage */
   tg_template_id?: string | null
+  /** 121: moving a bitim here asks what the call gave (lib/callResult.ts) */
+  ask_call_result?: boolean
 }
 
 export type TaskKind = "call" | "meeting" | "email" | "other"
@@ -83,7 +86,7 @@ export interface SalesTask {
 
 export interface FeedNote {
   id: string
-  kind: "note" | "created" | "stage" | "lead" | "merged" | "trigger"   // lead = a form request (073); trigger = a CRM trigger acted (118)
+  kind: "note" | "created" | "stage" | "lead" | "merged" | "trigger" | "call_result"   // lead = a form request (073); trigger = a CRM trigger acted (118)
   text: string
   created_at: string
   created_by: string | null
@@ -114,7 +117,7 @@ export async function getPipelines(): Promise<Pipeline[]> {
 }
 
 export async function getStages(pipelineId: string): Promise<Stage[]> {
-  const { data, error } = await db.from("crm_stages").select("id, pipeline_id, name, color, sort_order, is_won, is_lost, tg_template_id")
+  const { data, error } = await db.from("crm_stages").select("id, pipeline_id, name, color, sort_order, is_won, is_lost, tg_template_id, ask_call_result")
     .eq("pipeline_id", pipelineId).order("sort_order")
   if (error) throw error
   return data as Stage[]
@@ -195,7 +198,7 @@ export async function deletePipeline(id: string): Promise<void> {
 
 export async function saveStage(s: Partial<Stage> & { pipeline_id: string }): Promise<void> {
   const { error } = s.id
-    ? await db.from("crm_stages").update({ name: s.name, color: s.color, sort_order: s.sort_order, tg_template_id: s.tg_template_id ?? null }).eq("id", s.id)
+    ? await db.from("crm_stages").update({ name: s.name, color: s.color, sort_order: s.sort_order, tg_template_id: s.tg_template_id ?? null, ask_call_result: s.ask_call_result ?? false }).eq("id", s.id)
     : await db.from("crm_stages").insert(s)
   if (error) throw error
 }
@@ -255,6 +258,13 @@ export async function createLead(d: LeadDraft): Promise<string> {
 
 export async function updateLead(id: string, patch: LeadPatch): Promise<void> {
   const { error } = await db.from("crm_leads").update(patch).eq("id", id)
+  if (error) throw error
+}
+
+/** The move with the call's answer, in one transaction (121); without `stageId` — an answer for a bitim already there */
+export async function saveCallResult(id: string, r: CallAnswer, stageId?: string): Promise<void> {
+  const args = { p_lead: id, p_answer: r.answer, p_next_call_at: r.answer === "later" ? r.nextAt : null, p_note: r.answer === "later" ? r.note || null : null }
+  const { error } = stageId ? await db.rpc("move_lead_with_call_result", { ...args, p_stage: stageId }) : await db.rpc("record_call_result", args)
   if (error) throw error
 }
 

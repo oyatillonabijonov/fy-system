@@ -1,6 +1,6 @@
 import { useId, useState } from "react"
 import { motion } from "framer-motion"
-import { X, Trash, ArrowUp, ArrowDown, Plus, Copy, Check, Globe, TelegramLogo, Lightning, CaretRight } from "@phosphor-icons/react"
+import { X, Trash, ArrowUp, ArrowDown, Plus, Copy, Check, Globe, TelegramLogo, Lightning, CaretRight, PhoneX } from "@phosphor-icons/react"
 import { Link } from "react-router-dom"
 import { useDialog } from "@/hooks/useDialog"
 import { useMedia } from "@/hooks/useMedia"
@@ -181,6 +181,12 @@ function StageRow({ stage, templates, onSave, onUp, onDown, onDelete }: {
             {templates.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
           </select>
         </label>
+      )}
+      {!stage.is_won && !stage.is_lost && (
+        <button type="button" aria-pressed={!!stage.ask_call_result} onClick={() => onSave({ ask_call_result: !stage.ask_call_result })}
+          aria-label={`${stage.name}: o'tkazganda qo'ng'iroq natijasi so'ralsin`}
+          title={stage.ask_call_result ? "Bitim shu bosqichga o'tkazilganda qo'ng'iroq natijasi so'raladi. O'chirish uchun bosing" : "O'tkazganda qo'ng'iroq natijasi so'ralsin (ko'tarmadi / keyinroq dedi)"}
+          className={`shrink-0 size-8 rounded-full flex items-center justify-center transition-colors ${stage.ask_call_result ? "bg-accent text-ink-on-accent" : "bg-surface text-ink-muted hover:text-ink"}`}><PhoneX size={16} /></button>
       )}
       {stage.is_won && <span className="text-sm text-success-text">Yutildi</span>}
       {stage.is_lost && <span className="text-sm text-danger-text">Yutqazildi</span>}

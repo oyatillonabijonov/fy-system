@@ -38,3 +38,11 @@ run("refused: no Sotuv module, a text with blanks, a colleague without a phone",
   expect((await sendTestSms(sql!, seller, { template_id: blank, staff_id: friend }, live)).body).toEqual({ error: "Shablon yaroqsiz" })
   expect((await sendTestSms(sql!, seller, { template_id: tpl, staff_id: seller }, live)).body).toEqual({ error: "Xodimning telefon raqami yo'q" })
 })
+
+run("bad input is a plain 400; more than 5 test SMS an hour are refused", async () => {
+  expect((await sendTestSms(sql!, seller, { template_id: "x", staff_id: friend }, live)).status).toBe(400)
+  expect((await sendTestSms(sql!, seller, null as never, live)).status).toBe(400)
+  const sent = (await mine()).length   // from the tests above
+  for (let i = sent; i < 5; i++) expect((await sendTestSms(sql!, seller, { template_id: tpl, staff_id: friend }, live)).status).toBe(200)
+  expect(await sendTestSms(sql!, seller, { template_id: tpl, staff_id: friend }, live)).toEqual({ status: 429, body: { error: "Soatiga ko'pi bilan 5 ta sinov SMS" } })
+})

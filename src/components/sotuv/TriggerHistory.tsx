@@ -25,12 +25,13 @@ const when = (iso: string, today: string) => {
 /** What the voronka's triggers did and will do, newest first: the exact time, and why not when not */
 export function TriggerHistory({ pipelineId, open, onClose }: { pipelineId: string; open: boolean; onClose: () => void }) {
   const [page, setPage] = useState(0)
-  const { data, isLoading } = useTriggerRuns(pipelineId, page, open)
+  const { data, isLoading, isError } = useTriggerRuns(pipelineId, page, open)
   const today = tashkentToday()
   const rows = data?.rows ?? []
   return (
     <Sheet open={open} onClose={onClose} title="Triggerlar tarixi" className="sm:max-w-2xl">
       {isLoading ? <p className={tbl.empty}>Yuklanmoqda…</p>
+        : isError ? <p className={tbl.empty}>Tarix yuklanmadi. Internetni tekshirib, qayta oching.</p>
         : rows.length === 0 ? <p className={tbl.empty}>Hali hech narsa bo'lmagan. Yoqilgan trigger bosqichiga bitim tushsa, shu yerda ko'rinadi.</p>
         : (
           <ul className="flex flex-col">

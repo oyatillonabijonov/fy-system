@@ -10,7 +10,7 @@ import { TriggerForm } from "@/components/sotuv/TriggerForm"
 import { TriggerHistory } from "@/components/sotuv/TriggerHistory"
 import { confirmAction } from "@/lib/confirm"
 import { toast } from "@/lib/toast"
-import { canEnable, emptyDraft, type Trigger, type TriggerDraft } from "@/lib/triggers"
+import { canEnable, draftError, emptyDraft, type Trigger, type TriggerDraft } from "@/lib/triggers"
 
 const VIEW_KEY = "fy_triggers_view"
 
@@ -21,7 +21,7 @@ export function SotuvTriggerlar() {
   const { data: pipelines = [], isLoading } = usePipelines()
   const pipeline = pipelines.find((p) => p.id === id)
   const { data: stages = [] } = useStages(id)
-  const { data: triggers = [], isLoading: loadingTriggers } = useTriggers(id)
+  const { data: triggers = [], isLoading: loadingTriggers, isError } = useTriggers(id)
   const patch = usePatchTrigger()
   const setAll = useSetPipelineTriggers()
   const phone = useMedia("(width < 64rem)")
@@ -40,8 +40,14 @@ export function SotuvTriggerlar() {
     if (on && !canEnable(t)) { toast.error("Avval SMS matnini tanlang"); setDraft(t); return }
     patch.mutate({ id: t.id, enabled: on }, { onSuccess: () => toast.success(on ? "Trigger yoqildi" : "Trigger o'chirildi", on ? undefined : "Navbatdagi amallari bekor bo'ldi") })
   }
+  async function move(t: Trigger, stage_id: string) {
+    const err = draftError({ ...t, stage_id }, stages)
+    if (err) { toast.error("Ko'chirib bo'lmadi", err); return }
+    if (t.enabled && !await confirmAction({ title: "Trigger ko'chirilsinmi?", message: `«${t.name}» boshqa bosqichda ishlaydi, navbatda turgan amallari bekor bo'ladi.`, confirmLabel: "Ko'chirish" })) return
+    patch.mutate({ id: t.id, stage_id }, { onSuccess: () => toast.success("Trigger ko'chirildi") })
+  }
   async function toggleAll(on: boolean) {
-    if (!on && !await confirmAction({ title: "Hamma triggerlar o'chirilsinmi?", message: "Navbatda turgan amallar (SMS ham) bekor bo'ladi. Har triggerning o'z holati saqlanib qoladi.", confirmLabel: "O'chirish", danger: true })) return
+    if (!on && !await confirmAction({ title: "Hamma triggerlar o'chirilsinmi?", message: `Navbatda turgan amallar (SMS ham) bekor bo'ladi. Har triggerning o'z holati saqlanib qoladi.${pipeline!.triggers_legacy ? " Bu voronkani qayta yoqish faqat admin qo'lida." : ""}`, confirmLabel: "O'chirish", danger: true })) return
     setAll.mutate({ id: pipeline!.id, on }, { onSuccess: () => toast.success(on ? "Triggerlar yoqildi" : "Hamma triggerlar o'chirildi") })
   }
 
@@ -70,10 +76,11 @@ export function SotuvTriggerlar() {
             : "Umumiy tugma o'chiq: hech bir trigger ishlamaydi."}
         </p>
       )}
-      {loadingTriggers ? <p className="py-12 text-center text-ink-muted">Yuklanmoqda…</p> : (
+      {loadingTriggers ? <p className="py-12 text-center text-ink-muted">Yuklanmoqda…</p>
+        : isError ? <p className="py-12 text-center text-ink-muted">Triggerlar yuklanmadi. Sahifani yangilang.</p> : (
         <div className={pipeline.triggers_enabled ? "" : "opacity-60"}>
           <TriggerBoard view={shown} stages={stages} triggers={triggers} onToggle={toggle} onOpen={setDraft} onAdd={(s) => setDraft(emptyDraft(s))}
-            onMove={(t, stage_id) => patch.mutate({ id: t.id, stage_id }, { onSuccess: () => toast.success("Trigger ko'chirildi", "Navbatdagi amallari bekor bo'ldi") })} />
+            onMove={(t, stage_id) => void move(t, stage_id)} />
         </div>
       )}
       {draft && <TriggerForm key={draft.id ?? "new"} pipeline={pipeline} stages={stages} draft={draft} onClose={() => setDraft(null)} />}

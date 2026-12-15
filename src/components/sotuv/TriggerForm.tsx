@@ -1,9 +1,9 @@
-import { useId, useState, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { ArrowClockwise, MagnifyingGlass, Warning } from "@phosphor-icons/react"
 import { Sheet } from "@/components/ui/Sheet"
 import { INPUT, LABEL } from "@/components/moliya/PaymentActionModals"
 import { useApplyToExisting, usePatchTrigger, useSaveTrigger, useSendTestSms, useTriggerTexts } from "@/hooks/useTriggers"
-import { useSyncSmsTemplates } from "@/hooks/useSms"
+import { useSetSmsTemplateTag, useSyncSmsTemplates } from "@/hooks/useSms"
 import { useUsers } from "@/hooks/useUsers"
 import { useEvents } from "@/hooks/useEvents"
 import { TASK_KINDS, type Pipeline, type Stage } from "@/lib/supabase/queries/sotuv"
@@ -13,7 +13,7 @@ import { smsParts } from "@/lib/sms"
 import { LOSS_REASONS } from "@/lib/lossReason"
 import { confirmAction } from "@/lib/confirm"
 import { errorDetail, toast } from "@/lib/toast"
-import { ACTIONS, EVENTS, PRESETS, UNITS, applyPreset, canEnable, draftError, type ActionCfg, type DelayUnit, type TaskDue, type TriggerDraft } from "@/lib/triggers"
+import { ACTIONS, EVENTS, PRESETS, UNITS, actionOf, applyPreset, canEnable, draftError, emptiesQueue, type ActionCfg, type DelayUnit, type TaskDue, type TriggerDraft } from "@/lib/triggers"
 
 const choice = (on: boolean) =>
   `h-control-md max-sm:h-12 px-4 rounded-full text-base font-medium whitespace-nowrap transition-colors ${on ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`
@@ -30,37 +30,49 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
   const save = useSaveTrigger()
   const patch = usePatchTrigger()
   const apply = useApplyToExisting()
-  const nameId = useId()
   const set = (p: Partial<TriggerDraft>) => { setD((x) => ({ ...x, ...p })); setError(null) }
   const cfg = (p: Partial<ActionCfg>) => set({ action_cfg: { ...d.action_cfg, ...p } })
   const isNew = !d.id
+  // why "Hozirgi bitimlarga ham" can't be ticked (null = it can)
+  const noApply = !pipeline.triggers_enabled ? "Voronkaning umumiy tugmasi o'chiq" : d.event === "stage_create" ? "Bu voqea faqat yangi yaratiladigan bitimlarga tegishli"
+    : !canEnable(d) ? "Avval SMS matnini tanlang" : null
+  const canApply = !noApply
   const five = !custom && d.delay_amount === 5 && d.delay_unit === "min"
 
   async function submit() {
-    const err = draftError(d, stages)
+    if (save.isPending) return
+    const err = draftError(d, stages) ?? (d.enabled && !canEnable(d) ? "Trigger yoqilgan: avval SMS matnini tanlang" : null)
     if (err) { setError(err); return }
-    const name = d.name.trim() || ACTIONS.find((a) => a.id === d.action)!.verb
+    if (emptiesQueue(draft, d) && !await confirmAction({
+      title: "Navbat bekor bo'ladi", message: "Trigger yoqilgan. O'zgarish saqlansa, navbatda kutayotgan amallari bekor bo'ladi, yangi sozlama keyingi bitimlarga ishlaydi.", confirmLabel: "Saqlash",
+    })) return
+    const name = d.name.trim() || actionOf(d.action).verb
+    let id: string
+    try { id = await save.mutateAsync({ ...d, name, pipeline_id: pipeline.id }) } catch (e) { setError(errorDetail(e)); return }
+    onClose()
+    if (!existing || !canApply) { toast.success(isNew ? "Trigger qo'shildi" : "Trigger saqlandi", isNew ? "U o'chiq holda — tugmasidan yoqing" : undefined); return }
+    // The form is gone by now, so every ending of these steps says where things stand
     try {
-      const id = await save.mutateAsync({ ...d, name, pipeline_id: pipeline.id })
-      onClose()
-      if (!existing || !canEnable(d)) { toast.success(isNew ? "Trigger qo'shildi — yoqishni unutmang" : "Trigger saqlandi"); return }
       const n = await applyToExisting(id, false)
       if (n.leads === 0) { toast.success("Trigger saqlandi", "Hozir bu bosqichda mos bitim yo'q"); return }
       const ok = await confirmAction({
         title: "Hozirgi bitimlarga ham qo'llansinmi?",
-        message: `${n.leads} ta bitim${n.sms ? `, ${n.sms} ta SMS` : ""}. Trigger yoqiladi va shu bitimlar navbatga qo'yiladi; vaqti o'tganlari darhol bajariladi.`,
+        message: `${n.leads} ta bitim${n.sms ? `, ko'pi bilan ${n.sms} ta SMS` : ""}. Trigger yoqiladi va shu bitimlar navbatga qo'yiladi; vaqti o'tganlari darhol bajariladi.`,
         confirmLabel: "Qo'llash",
       })
       if (!ok) { toast.success("Trigger saqlandi", "Hozirgi bitimlarga qo'llanmadi"); return }
       await patch.mutateAsync({ id, enabled: true })
       const r = await apply.mutateAsync({ id })
       toast.success("Trigger yoqildi", `${r.leads} ta bitim navbatga qo'yildi`)
-    } catch (e) { setError(errorDetail(e)) }
+    } catch (e) { toast.error("Trigger saqlandi, lekin hozirgi bitimlarga qo'llanmadi", errorDetail(e)) }
   }
 
   async function copy() {
+    if (save.isPending) return
+    const err = draftError(d, stages)
+    if (err) { setError(err); return }
     try {
-      await save.mutateAsync({ ...d, id: undefined, name: `${d.name.trim() || "Trigger"} (nusxa)`, pipeline_id: pipeline.id })
+      await save.mutateAsync({ ...d, id: undefined, name: `${d.name.trim() || actionOf(d.action).verb} (nusxa)`, pipeline_id: pipeline.id })
       toast.success("Nusxa qo'shildi", "U o'chiq holda turibdi"); onClose()
     } catch (e) { setError(errorDetail(e)) }
   }
@@ -93,12 +105,12 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
       <div className="grid gap-5 sm:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] sm:gap-6">
         <div className="flex flex-col gap-4">
           <Field label="Bosqich">
-            <select value={d.stage_id} onChange={(e) => set({ stage_id: e.target.value })} className={INPUT}>
+            <select aria-label="Bosqich" value={d.stage_id} onChange={(e) => set({ stage_id: e.target.value })} className={INPUT}>
               {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </Field>
           <Field label="Voqea">
-            <select value={d.event} onChange={(e) => set({ event: e.target.value as TriggerDraft["event"] })} className={INPUT}>
+            <select aria-label="Voqea" value={d.event} onChange={(e) => set({ event: e.target.value as TriggerDraft["event"] })} className={INPUT}>
               {EVENTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
             </select>
           </Field>
@@ -110,8 +122,7 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
             </div>
             {custom && (
               <div className="flex items-center gap-2">
-                <input type="number" inputMode="numeric" min={1} max={999} value={d.delay_amount} aria-label="Soni"
-                  onChange={(e) => set({ delay_amount: Math.min(999, Math.max(1, Math.trunc(Number(e.target.value)) || 1)) })} className={`${INPUT} w-20`} />
+                <Amount value={d.delay_amount} onChange={(n) => set({ delay_amount: n })} />
                 <select value={d.delay_unit} onChange={(e) => set({ delay_unit: e.target.value as DelayUnit })} aria-label="Birligi" className={`${INPUT} w-auto`}>
                   {UNITS.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
                 </select>
@@ -121,12 +132,12 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
             <span className="text-sm text-ink-muted">Vaqti kelganda bitim hali shu bosqichda bo'lsagina bajariladi</span>
           </Field>
           <Field label="Nomi">
-            <input id={nameId} value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={ACTIONS.find((a) => a.id === d.action)!.verb} className={INPUT} />
+            <input aria-label="Nomi" value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={actionOf(d.action).verb} className={INPUT} />
           </Field>
         </div>
         <div className="flex flex-col gap-4 min-w-0">
           <Field label="Nima qilsin">
-            <select value={d.action} onChange={(e) => set({ action: e.target.value as TriggerDraft["action"], action_cfg: defaults(e.target.value as TriggerDraft["action"]) })} className={INPUT}>
+            <select aria-label="Nima qilsin" value={d.action} onChange={(e) => set({ action: e.target.value as TriggerDraft["action"], action_cfg: defaults(e.target.value as TriggerDraft["action"]) })} className={INPUT}>
               {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.verb}</option>)}
             </select>
           </Field>
@@ -141,8 +152,8 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
           {d.action === "stage_set" && <StageCfg stages={stages} from={d.stage_id} cfg={d.action_cfg} onChange={cfg} />}
           {d.action === "owner_set" && <OwnerCfg cfg={d.action_cfg} onChange={cfg} />}
           <label className="flex items-start gap-2.5 text-base text-ink cursor-pointer pt-1">
-            <input type="checkbox" checked={existing} onChange={(e) => setExisting(e.target.checked)} className="mt-1 size-4 accent-[var(--ds-color-accent)]" />
-            <span>Hozirgi bitimlarga ham qo'llash<span className="block text-sm text-ink-muted">Saqlangach nechta bitim va SMS ekani ko'rsatiladi va tasdiq so'raladi</span></span>
+            <input type="checkbox" checked={existing && canApply} disabled={!canApply} onChange={(e) => setExisting(e.target.checked)} className="mt-1 size-4 accent-[var(--ds-color-accent)]" />
+            <span className={canApply ? "" : "text-ink-muted"}>Hozirgi bitimlarga ham qo'llash<span className="block text-sm text-ink-muted">{noApply ?? "Saqlangach nechta bitim va SMS ekani ko'rsatiladi va tasdiq so'raladi"}</span></span>
           </label>
         </div>
       </div>
@@ -203,13 +214,17 @@ function TaskCfg({ cfg, onChange }: CfgProps) {
   )
 }
 
-const Amount = ({ value, onChange, suffix }: { value: number; onChange: (n: number) => void; suffix?: string }) => (
-  <span className="flex items-center gap-2">
-    <input type="number" inputMode="numeric" min={1} max={999} value={value} aria-label="Soni"
-      onChange={(e) => onChange(Math.min(999, Math.max(1, Math.trunc(Number(e.target.value)) || 1)))} className={`${INPUT} w-20`} />
-    {suffix && <span className="text-base text-ink-muted">{suffix}</span>}
-  </span>
-)
+/** 1–999. May be empty while typing (so "1" can become "2", not "12"); leaving it empty puts the last number back */
+function Amount({ value, onChange, suffix }: { value: number; onChange: (n: number) => void; suffix?: string }) {
+  const [text, setText] = useState<string | null>(null)
+  return (
+    <span className="flex items-center gap-2">
+      <input inputMode="numeric" value={text ?? String(value)} aria-label="Soni" onFocus={(e) => e.target.select()} onBlur={() => setText(null)}
+        onChange={(e) => { const v = e.target.value.replace(/\D/g, "").slice(0, 3); setText(v); if (Number(v) > 0) onChange(Number(v)) }} className={`${INPUT} w-20`} />
+      {suffix && <span className="text-base text-ink-muted">{suffix}</span>}
+    </span>
+  )
+}
 
 function StageCfg({ stages, from, cfg, onChange }: CfgProps & { stages: Stage[]; from: string }) {
   const lost = stages.find((s) => s.id === cfg.stage_id)?.is_lost
@@ -268,7 +283,8 @@ const WARN: Partial<Record<TextScope, string>> = {
 }
 
 function SmsCfg({ pipeline, cfg, onChange }: CfgProps & { pipeline: Pipeline }) {
-  const { data: texts = [], isLoading } = useTriggerTexts(pipeline.id, true)
+  const { data: texts = [], isLoading, refetch } = useTriggerTexts(pipeline.id, true)
+  const tagText = useSetSmsTemplateTag()
   const { data: events = [] } = useEvents()
   const { data: users = [] } = useUsers()
   const sync = useSyncSmsTemplates()
@@ -277,8 +293,10 @@ function SmsCfg({ pipeline, cfg, onChange }: CfgProps & { pipeline: Pipeline }) 
   const [q, setQ] = useState("")
   const [to, setTo] = useState("")
   const s = q.trim().toLowerCase()
-  const shown = texts.filter((t) => (tab === "all" || t.scope === tab) && (!s || t.text.toLowerCase().includes(s)))
-  const picked = texts.find((t) => t.id === cfg.template_id)
+  const picked = texts.find((t) => cfg.template_id && t.ids.includes(cfg.template_id))
+  // the chosen text stays on top whatever the tab, so an open trigger always shows what it sends
+  const rest = texts.filter((t) => t !== picked && (tab === "all" || t.scope === tab) && (!s || t.text.toLowerCase().includes(s)))
+  const shown = picked ? [picked, ...rest] : rest
   const tag = (t: TriggerText) => t.is_general ? "Umumiy" : t.event_id ? events.find((e) => e.id === t.event_id)?.name ?? "Boshqa tadbir" : "Belgisiz"
 
   async function pick(t: TriggerText) {
@@ -298,7 +316,7 @@ function SmsCfg({ pipeline, cfg, onChange }: CfgProps & { pipeline: Pipeline }) 
     <Field label="SMS matni (Eskiz tasdiqlagan)">
       <div className="flex flex-wrap items-center gap-1.5">
         {SCOPES.map((x) => <button key={x.id} type="button" onClick={() => setTab(x.id)} className={`h-8 px-3 rounded-full text-sm font-medium transition-colors ${tab === x.id ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`}>{x.label}</button>)}
-        <button type="button" onClick={() => sync.mutate(undefined)} disabled={sync.isPending} aria-label="Eskiz'dan yangilash" title="Eskiz'dan yangilash"
+        <button type="button" onClick={() => sync.mutate(undefined, { onSuccess: () => void refetch() })} disabled={sync.isPending} aria-label="Eskiz'dan yangilash" title="Eskiz'dan yangilash"
           className="ml-auto size-8 rounded-full flex items-center justify-center text-ink-muted hover:bg-mute-ghost-hover disabled:opacity-40"><ArrowClockwise size={16} className={sync.isPending ? "animate-spin" : ""} /></button>
       </div>
       {!pipeline.event_id && <p className="text-sm text-ink-muted">Voronka tadbirga bog'lanmagan. Voronka sozlamalarida bog'lasangiz, o'z tadbirining matnlari birinchi chiqadi.</p>}
@@ -312,17 +330,26 @@ function SmsCfg({ pipeline, cfg, onChange }: CfgProps & { pipeline: Pipeline }) 
         {isLoading ? <p className="py-6 text-center text-ink-muted">Yuklanmoqda…</p>
           : shown.length === 0 ? <p className="py-6 text-center text-sm text-ink-muted">{texts.length === 0 ? "Tasdiqlangan, o'zgaruvchisiz matn yo'q. SMS → Shablonlar'da qo'shing." : "Bu bo'limda matn yo'q"}</p>
           : shown.map((t) => {
-            const on = t.id === cfg.template_id
+            const on = t === picked
             const { parts } = smsParts(t.text)
             return (
               <button key={t.id} type="button" role="radio" aria-checked={on} onClick={() => void pick(t)}
                 className={`text-left rounded-control border p-3 flex flex-col gap-1 transition-colors ${on ? "border-line-focus bg-surface-sunken" : "border-line hover:bg-mute-ghost-hover"}`}>
-                <span className="text-sm text-ink-muted">{tag(t)} · {KIND_LABEL[t.kind]} · {t.text.length} belgi, {parts} SMS</span>
+                <span className="text-sm text-ink-muted">{tag(t)} · {KIND_LABEL[t.kind]} · {t.text.length} belgi, {parts} SMS{t.eskiz_id ? ` · №${t.eskiz_id}` : ""}</span>
                 <span className="text-base text-ink whitespace-pre-line break-words">{t.text}</span>
               </button>
             )
           })}
       </div>
+      {cfg.template_id && !picked && !isLoading && <p className="flex gap-2 text-sm text-danger-text"><Warning size={16} className="shrink-0 mt-0.5" />Tanlangan matn endi yaroqsiz (yashirilgan yoki tasdig'i olingan). Boshqasini tanlang.</p>}
+      {picked && (
+        <select aria-label="Tanlangan matnning tadbir belgisi" value={picked.is_general ? "general" : picked.event_id ?? ""}
+          onChange={(e) => tagText.mutate({ id: picked.id, general: e.target.value === "general", eventId: e.target.value && e.target.value !== "general" ? e.target.value : null }, { onSuccess: () => void refetch() })} className={INPUT}>
+          <option value="">Matnning tadbir belgisi: yo'q</option>
+          <option value="general">Matnning tadbir belgisi: Umumiy</option>
+          {events.map((e) => <option key={e.id} value={e.id}>Matnning tadbir belgisi: {e.name}</option>)}
+        </select>
+      )}
       {picked && WARN[picked.scope] && <p className="flex gap-2 text-sm text-warning-text"><Warning size={16} className="shrink-0 mt-0.5" />{WARN[picked.scope]}</p>}
       <label className="flex items-start gap-2.5 text-base text-ink cursor-pointer pt-1">
         <input type="checkbox" checked={!!cfg.important} onChange={(e) => onChange({ important: e.target.checked })} className="mt-1 size-4 accent-[var(--ds-color-accent)]" />

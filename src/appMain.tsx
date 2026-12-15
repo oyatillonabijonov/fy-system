@@ -11,6 +11,7 @@ import { AuthProvider } from './context/AuthContext'
 import { Toaster } from './components/ui/Toaster'
 import { ConfirmHost } from './components/ui/ConfirmHost'
 import { LossReasonHost } from './components/sotuv/LossReasonHost'
+import { CallResultHost } from './components/sotuv/CallResultHost'
 import { SmsHost } from './components/sms/SmsHost'
 import { toast, errorDetail } from './lib/toast'
 
@@ -64,6 +65,7 @@ export function mount(): void {
             <Toaster />
             <ConfirmHost />
             <LossReasonHost />
+            <CallResultHost />
             <SmsHost />
           </MotionConfig>
         </AuthProvider>
