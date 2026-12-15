@@ -5,7 +5,7 @@ export type TriggerEvent = "stage_enter" | "stage_create" | "stage_enter_or_crea
   | "owner_changed" | "repeat_request" | "event_before" | "event_after" | "at_datetime"
 export type TriggerAction = "sms" | "task_open" | "tasks_close" | "stage_set" | "owner_set" | "notify_staff"
 /** Time events: how many days from the event and at what Tashkent time, or an exact date-time; who gets it */
-export interface EventCfg { days?: number; at?: string; audience?: "leads" | "participants" }
+export interface EventCfg { days?: number; at?: string; audience?: "leads" | "participants"; photos?: boolean }   // photos: waits for the event's photos link (123)
 export type DelayUnit = "min" | "hour" | "day"
 
 export interface TaskDue { type: "after" | "next_workday" | "work_hours"; amount?: number; unit?: DelayUnit; at?: string }
@@ -89,6 +89,7 @@ export const PRESETS: Preset[] = [
   p("O'ylab turganga qo'ng'iroq", "stage_enter", 2, "day", "task_open", { text: "O'ylab ko'radi — qo'ng'iroq qiling", kind: "call", due: { type: "after", amount: 0, unit: "min" }, assignee: "owner" }),
   p("To'lov tasdig'i", "stage_enter", 5, "min", "sms", { important: true }),
   p("Tadbir eslatmasi", "event_before", 0, "min", "sms", { important: true }, { days: 1, at: "11:00", audience: "leads" }),
+  p("Tadbir suratlari", "event_after", 0, "min", "sms", { important: true }, { days: 4, at: "11:00", audience: "participants", photos: true }),
   p("Yangi lidga qo'ng'iroq", "stage_create", 0, "min", "task_open", { text: "Yangi lid — qo'ng'iroq qiling", kind: "call", due: { type: "work_hours", amount: 1 }, assignee: "owner" }),
   p("Qayta qo'ng'iroq", "stage_enter", 0, "min", "task_open", { text: "Qayta qo'ng'iroq qiling", kind: "call", due: { type: "next_workday", at: "11:00" }, assignee: "owner" }),
   p("Bitim qotib qoldi", "stage_enter", 4, "day", "notify_staff", { to: "owner", text: "Bitim 4 kundan beri shu bosqichda turibdi" }),

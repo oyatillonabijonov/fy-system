@@ -150,6 +150,28 @@ DROP TRIGGER IF EXISTS trigger_crm_repeat_event ON public.crm_notes;
 CREATE TRIGGER trigger_crm_repeat_event AFTER INSERT ON public.crm_notes
   FOR EACH ROW WHEN (NEW.kind = 'lead' AND NEW.text LIKE 'Qayta murojaat%') EXECUTE FUNCTION public.crm_repeat_event();
 
+-- The event's paying participants (no-shows left out), one run per phone; the key holds the trigger's own due time
+CREATE OR REPLACE FUNCTION public.crm_queue_participants(p_trigger uuid, p_event uuid, p_key timestamptz, p_due timestamptz)
+RETURNS int LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE n int;
+BEGIN
+  INSERT INTO public.crm_trigger_runs (trigger_id, participant_id, phone, event_key, due_at)
+  SELECT DISTINCT ON (COALESCE(x.phone, x.id::text)) p_trigger, x.id, x.phone, 'time:' || extract(epoch FROM p_key)::bigint || ':' || COALESCE(x.phone, x.id::text), p_due
+  FROM (SELECT ep.id, COALESCE(c.phone, public.normalize_phone(ep.phone)) AS phone, ep.created_at
+        FROM public.event_participants ep LEFT JOIN public.clients c ON c.id = ep.contact_id
+        WHERE ep.event_id = p_event AND ep.paid > 0 AND ep.no_show_at IS NULL) x
+  ORDER BY COALESCE(x.phone, x.id::text), x.created_at
+  ON CONFLICT (trigger_id, event_key) DO NOTHING;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $$;
+REVOKE ALL ON FUNCTION public.crm_queue_participants(uuid, uuid, timestamptz, timestamptz) FROM PUBLIC, anon, authenticated;
+
+-- Photo triggers (123) have their own scan and their own "is it ready"; until then nothing is a photo trigger
+CREATE OR REPLACE FUNCTION public.crm_photos_ready(p_trigger uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT true $$;
+REVOKE ALL ON FUNCTION public.crm_photos_ready(uuid) FROM PUBLIC, anon, authenticated;
+
 -- ── The worker's scan: overdue tasks and time events. Returns how many runs it queued.
 CREATE OR REPLACE FUNCTION public.crm_trigger_scan()
 RETURNS int LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
@@ -175,6 +197,7 @@ BEGIN
     JOIN public.crm_pipelines p ON p.id = t2.pipeline_id AND p.triggers_enabled
     LEFT JOIN public.events e ON e.id = p.event_id
     WHERE t2.event IN ('event_before', 'event_after', 'at_datetime') AND t2.enabled AND t2.archived_at IS NULL
+      AND COALESCE(t2.event_cfg->>'photos', '') <> 'true'
   LOOP
     BEGIN   -- one trigger's bad date must not stop the others
       v_due := CASE t.event
@@ -185,13 +208,7 @@ BEGIN
       INSERT INTO public.crm_trigger_fires (trigger_id, due_at) VALUES (t.id, v_due) ON CONFLICT DO NOTHING;
       CONTINUE WHEN NOT FOUND;
       IF t.event_cfg->>'audience' = 'participants' THEN
-        INSERT INTO public.crm_trigger_runs (trigger_id, participant_id, phone, event_key, due_at)
-        SELECT DISTINCT ON (COALESCE(x.phone, x.id::text)) t.id, x.id, x.phone, 'time:' || extract(epoch FROM v_due)::bigint || ':' || COALESCE(x.phone, x.id::text), v_due
-        FROM (SELECT ep.id, COALESCE(c.phone, public.normalize_phone(ep.phone)) AS phone, ep.created_at
-              FROM public.event_participants ep LEFT JOIN public.clients c ON c.id = ep.contact_id
-              WHERE ep.event_id = t.ev AND ep.paid > 0 AND ep.no_show_at IS NULL) x
-        ORDER BY COALESCE(x.phone, x.id::text), x.created_at
-        ON CONFLICT (trigger_id, event_key) DO NOTHING;
+        PERFORM public.crm_queue_participants(t.id, t.ev, v_due, v_due);
       ELSE
         INSERT INTO public.crm_trigger_runs (trigger_id, lead_id, entry_id, event_key, due_at)
         SELECT t.id, l.id, CASE WHEN t.stage_id IS NOT NULL THEN (SELECT max(id) FROM public.crm_lead_stage_entries WHERE lead_id = l.id) END,
@@ -333,6 +350,8 @@ BEGIN
     v_status := 'skipped'; v_reason := 'Vazifa yopilgan yoki ko''chirilgan';
   ELSIF t.event = 'no_open_tasks' AND EXISTS (SELECT 1 FROM public.crm_tasks WHERE lead_id = l.id AND NOT is_done) THEN
     v_status := 'skipped'; v_reason := 'Ochiq vazifa bor';
+  ELSIF t.event_cfg->>'photos' = 'true' AND NOT public.crm_photos_ready(t.id) THEN
+    v_status := 'skipped'; v_reason := 'Suratlar havolasi yo''q';
   ELSIF r.event_key LIKE 'entry:%' AND (SELECT answer FROM public.crm_call_results WHERE entry_id = r.entry_id ORDER BY id DESC LIMIT 1) = 'later' THEN
     v_status := 'skipped'; v_reason := 'Mijoz keyinroq dedi';
   ELSIF r.event_key LIKE 'entry:%'

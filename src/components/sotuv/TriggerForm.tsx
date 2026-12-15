@@ -201,9 +201,15 @@ function TimeCfg({ event, cfg, linked, onChange }: { event: TriggerDraft["event"
       </Field>
       <Field label="Kimga">
         <div className="flex flex-wrap gap-1.5">
-          <button type="button" aria-pressed={cfg.audience !== "participants"} onClick={() => onChange({ audience: "leads" })} className={choice(cfg.audience !== "participants")}>Bitimlar</button>
+          <button type="button" aria-pressed={cfg.audience !== "participants"} onClick={() => onChange({ audience: "leads", photos: undefined })} className={choice(cfg.audience !== "participants")}>Bitimlar</button>
           <button type="button" aria-pressed={cfg.audience === "participants"} onClick={() => onChange({ audience: "participants" })} className={choice(cfg.audience === "participants")}>To'lagan ishtirokchilar</button>
         </div>
+        {!before && cfg.audience === "participants" && (
+          <label className="flex items-start gap-2.5 text-base text-ink cursor-pointer pt-1">
+            <input type="checkbox" checked={!!cfg.photos} onChange={(e) => onChange({ photos: e.target.checked || undefined })} className="mt-1 size-4 accent-[var(--ds-color-accent)]" />
+            <span>Tadbir suratlari<span className="block text-sm text-ink-muted">Rasmlar havolasi qo'yilmaguncha kutadi (14 kungacha). SMS matnida tadbirning qisqa havolasi bo'lishi kerak: tadbir sahifasi → Suratlar</span></span>
+          </label>
+        )}
         {cfg.audience === "participants" && <span className="text-sm text-ink-muted">Tadbir ro'yxatidagi to'lov qilganlar, voronkada bitimi bo'lmasa ham. Bitta raqamga bitta SMS</span>}
       </Field>
     </>
