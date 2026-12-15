@@ -38,6 +38,10 @@ async function botSend(chat: string, text: string): Promise<void> {
  *  after its run committed, so a crash in between loses one message rather than sending it twice. */
 export async function runTriggers(sql: Sql, limit = 20, sms: SmsSettings = smsSettings(process.env), send: SendStaff = botSend): Promise<{ executed: number }> {
   await sql`select crm_trigger_scan()`
+  const [{ n: notes }] = await sql<{ n: { chats: string[]; text: string }[] }[]>`select crm_photos_scan() as n`   // 123: "no photos link yet"
+  for (const n of notes) for (const chat of n.chats) {
+    await send(chat, `📷 ${esc(n.text)}`).catch((e) => console.error(`[triggers] xabar ${chat}: ${e instanceof Error ? e.message : e}`))
+  }
   const ids = await sql<{ id: string }[]>`select crm_trigger_claim as id from crm_trigger_claim(${limit})`
   let executed = 0
   for (const { id } of ids) {
