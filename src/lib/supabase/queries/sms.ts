@@ -5,7 +5,7 @@ import { supabase } from "../client"
 const db = supabase as unknown as SupabaseClient
 
 export type SmsKind = "promo" | "reminder"
-export type SmsStatus = "queued" | "sent" | "delivered" | "failed" | "cancelled"
+export type SmsStatus = "queued" | "sent" | "delivered" | "failed" | "cancelled" | "check"
 
 export const SMS_STATUS: Record<SmsStatus, { label: string; cls: string }> = {
   queued: { label: "Navbatda", cls: "text-ink-muted" },
@@ -13,6 +13,7 @@ export const SMS_STATUS: Record<SmsStatus, { label: string; cls: string }> = {
   delivered: { label: "Yetkazildi", cls: "text-success" },
   failed: { label: "Xato", cls: "text-danger" },
   cancelled: { label: "Bekor qilindi", cls: "text-ink-faint" },
+  check: { label: "Tekshirish kerak", cls: "text-warning" },   // 119: Eskiz may have taken it — never resent
 }
 
 export interface SmsRecipient { id: string; full_name: string; phone: string | null; sms_opt_out: boolean; is_customer: boolean }
