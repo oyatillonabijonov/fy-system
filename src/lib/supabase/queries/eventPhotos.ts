@@ -10,6 +10,7 @@ export const photosLink = (code: string) => `${API}/r/${code}`
 export interface PhotosStatus {
   code: string; url: string | null; opens: number; locked: boolean; recipients: number
   trigger: { pipeline_id: string; on: boolean; days: number; at: string } | null
+  state: "held" | "expired" | null   // the SMS waits for the link (or the right text) / was dropped after day 14
   sent: number; waiting: number; failed: { reason: string; n: number }[]
 }
 export async function getPhotosStatus(eventId: string): Promise<PhotosStatus | null> {

@@ -40,7 +40,8 @@ export function SotuvTriggerlar() {
 
   async function toggle(t: Trigger, on: boolean) {
     // a time that has already passed never comes: say so instead of "yoqildi" and silence
-    const at = on && !t.event_cfg.photos ? fireAt(t, events.find((e) => e.id === pipeline!.event_id)) : null
+    // (the photos' SMS keeps trying until day 14)
+    const at = on ? fireAt(t.event_cfg.photos ? { ...t, event_cfg: { ...t.event_cfg, days: 14 } } : t, events.find((e) => e.id === pipeline!.event_id)) : null
     if (at && isPast(at) && !await confirmAction({ title: "Vaqti o'tib ketgan", message: `«${t.name}» ishlashi kerak bo'lgan vaqt o'tgan. Tadbir sanasi o'zgarmasa, u ishlamaydi. Baribir yoqilsinmi?`, confirmLabel: "Yoqish" })) return
     if (on && !canEnable(t)) { toast.error("Avval SMS matnini tanlang"); setDraft(t); return }
     patch.mutate({ id: t.id, enabled: on }, { onSuccess: () => toast.success(on ? "Trigger yoqildi" : "Trigger o'chirildi", on ? undefined : "Navbatdagi amallari bekor bo'ldi") })

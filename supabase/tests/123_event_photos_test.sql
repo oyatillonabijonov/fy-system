@@ -73,8 +73,9 @@ DO $$ DECLARE a boolean := false; b boolean := false; BEGIN
 END $$;
 SELECT public.set_event_photos('e1230000-0000-0000-0000-000000000001', 'bn913', 'https://drive.google.com/x');
 RESET ROLE;
--- put after today's slot: waits for the next one
+-- put after today's slot: waits for the next one; the reminder task closes by itself
 DO $$ BEGIN
+  IF (SELECT status FROM public.tasks WHERE external_id LIKE 'photos:%') IS DISTINCT FROM 'done' THEN RAISE EXCEPTION 'TEST 6 FAILED (task left open)'; END IF;
   IF public.crm_photos_scan() <> '[]'::jsonb OR (SELECT count(*) FROM public.crm_trigger_runs WHERE status = 'pending') <> 0 THEN RAISE EXCEPTION 'TEST 6 FAILED (sent before the next slot)'; END IF;
   UPDATE public.event_photos SET url_at = now() - interval '1 hour' WHERE event_id = 'e1230000-0000-0000-0000-000000000001';   -- = it was there before this slot
   PERFORM public.crm_photos_scan(); PERFORM public.crm_photos_scan();
@@ -101,10 +102,10 @@ RESET ROLE;
 
 -- 8. the redirect counts only when there is somewhere to go
 DO $$ DECLARE x jsonb; BEGIN
-  x := public.event_photos_open('bn913');
-  IF x IS DISTINCT FROM '{"url": "https://drive.google.com/y", "name": "Biznes nonushta 913"}'::jsonb OR (SELECT opens FROM public.event_photos WHERE code = 'bn913') <> 1 THEN RAISE EXCEPTION 'TEST 8 FAILED: %', x; END IF;
-  IF public.event_photos_open('bn913-2') IS DISTINCT FROM '{"url": null, "name": "Biznes Nonushta #913"}'::jsonb OR (SELECT opens FROM public.event_photos WHERE code = 'bn913-2') <> 0 OR public.event_photos_open('yoq') IS NOT NULL THEN RAISE EXCEPTION 'TEST 8 FAILED (empty / unknown)'; END IF;
-  IF has_function_privilege('anon', 'public.event_photos_open(text)', 'execute') OR has_function_privilege('authenticated', 'public.crm_photos_scan()', 'execute') THEN RAISE EXCEPTION 'TEST 8 FAILED (grants)'; END IF;
+  x := public.event_photos_open('bn913', true);
+  IF x IS DISTINCT FROM '{"url": "https://drive.google.com/y"}'::jsonb OR (SELECT opens FROM public.event_photos WHERE code = 'bn913') <> 1 THEN RAISE EXCEPTION 'TEST 8 FAILED: %', x; END IF;
+  IF public.event_photos_open('bn913-2', true) IS DISTINCT FROM '{"url": null}'::jsonb OR (SELECT opens FROM public.event_photos WHERE code = 'bn913-2') <> 0 OR public.event_photos_open('yoq', true) IS NOT NULL THEN RAISE EXCEPTION 'TEST 8 FAILED (empty / unknown)'; END IF;
+  IF has_function_privilege('anon', 'public.event_photos_open(text, boolean)', 'execute') OR has_function_privilege('authenticated', 'public.crm_photos_scan()', 'execute') THEN RAISE EXCEPTION 'TEST 8 FAILED (grants)'; END IF;
 END $$;
 
 -- 9. never put: after 14 days one cancelled line, no SMS, no more notices
@@ -114,3 +115,68 @@ DO $$ BEGIN
   PERFORM public.crm_photos_scan(); PERFORM public.crm_photos_scan();
   IF (SELECT count(*) FROM public.crm_trigger_runs WHERE status = 'cancelled' AND reason LIKE '%14 kun%') <> 1 OR (SELECT count(*) FROM public.crm_trigger_runs WHERE status = 'pending') <> 0 THEN RAISE EXCEPTION 'TEST 9 FAILED (expiry)'; END IF;
 END $$;
+
+-- ── Review fixes: a second event, its own voronka, one payer
+INSERT INTO public.events (id, name, date, manager_id) VALUES ('e1230000-0000-0000-0000-000000000009', 'Qayta 914', ((now() AT TIME ZONE 'Asia/Tashkent')::date - 5) AT TIME ZONE 'Asia/Tashkent', 'a1230000-0000-0000-0000-000000000001');
+INSERT INTO public.crm_pipelines (id, name, event_id, triggers_on_at) VALUES ('c1230000-0000-0000-0000-000000000009', 'P9', 'e1230000-0000-0000-0000-000000000009', now() - interval '30 days');
+INSERT INTO public.sms_templates (id, title, text, pattern, status, kind) VALUES
+  ('71230000-0000-0000-0000-000000000009', 'q', 'x', 'Rasmlar: api.fikryetakchilari.uz/r/q914', 'approved', 'reminder'), ('71230000-0000-0000-0000-00000000000a', 'q2', 'x', 'Suratlar tayyor https://api.fikryetakchilari.uz/r/q914 !', 'approved', 'reminder'),
+  ('71230000-0000-0000-0000-00000000000b', 'begona', 'x', 'https://notogri.uz/r/q914', 'approved', 'reminder');
+INSERT INTO public.event_participants (id, event_id, full_name, phone, price) VALUES ('9a123000-0000-0000-0000-000000000009', 'e1230000-0000-0000-0000-000000000009', 'Besh', '+998901230005', 100);
+UPDATE public.event_participants SET paid = 100 WHERE id = '9a123000-0000-0000-0000-000000000009';
+UPDATE public.event_photos SET url = 'https://x.uz/a', url_at = now() - interval '9 days' WHERE event_id = 'e1230000-0000-0000-0000-000000000009';
+CREATE FUNCTION pg_temp.photo(p_id text, p_tpl text, p_ago interval) RETURNS void LANGUAGE sql AS $f$
+  INSERT INTO public.crm_triggers (id, pipeline_id, name, event, event_cfg, action, action_cfg, enabled, enabled_at)
+  VALUES (('f1230000-0000-0000-0000-0000000000' || p_id)::uuid, 'c1230000-0000-0000-0000-000000000009', 'S' || p_id, 'event_after',
+    jsonb_build_object('days', 4, 'at', to_char((now() - p_ago) AT TIME ZONE 'Asia/Tashkent', 'HH24:MI'), 'audience', 'participants', 'photos', true), 'sms', jsonb_build_object('template_id', '71230000-0000-0000-0000-0000000000' || p_tpl, 'important', true), true, now() - interval '30 days') $f$;
+CREATE FUNCTION pg_temp.run_all() RETURNS text LANGUAGE plpgsql AS $f$ DECLARE r text; BEGIN
+  PERFORM public.crm_photos_scan();
+  SELECT string_agg(COALESCE(x->>'reason', x->>'status'), ',') INTO r FROM (SELECT public.crm_trigger_execute(c, false) AS x FROM public.crm_trigger_claim(50) c) q; RETURN r; END $f$;
+-- a link on someone else's domain is not this event's link
+DO $$ DECLARE ok boolean := false; BEGIN BEGIN PERFORM pg_temp.photo('09', '0b', interval '3 min'); EXCEPTION WHEN check_violation THEN ok := true; END; IF NOT ok THEN RAISE EXCEPTION 'TEST R.2 FAILED (another domain)'; END IF; END $$;
+SELECT pg_temp.photo('09', '09', interval '3 min');
+-- C1: one photo SMS per number per event, whatever is edited afterwards
+DO $$ DECLARE a text; b text; BEGIN
+  a := pg_temp.run_all();
+  IF a IS DISTINCT FROM 'done' THEN RAISE EXCEPTION 'TEST R.C1 FAILED (first): %', a; END IF;
+  UPDATE public.crm_triggers SET event_cfg = event_cfg || jsonb_build_object('at', to_char((now() - interval '1 min') AT TIME ZONE 'Asia/Tashkent', 'HH24:MI')) WHERE id = 'f1230000-0000-0000-0000-000000000009';
+  UPDATE public.crm_triggers SET enabled_at = now() - interval '30 days' WHERE id = 'f1230000-0000-0000-0000-000000000009';
+  b := pg_temp.run_all();
+  IF b IS DISTINCT FROM 'Bu tadbir suratlari shu raqamga yuborilgan' THEN RAISE EXCEPTION 'TEST R.C1 FAILED (time edited): %', b; END IF;
+  UPDATE public.crm_triggers SET archived_at = now() WHERE id = 'f1230000-0000-0000-0000-000000000009';
+  PERFORM pg_temp.photo('08', '0a', interval '2 min');   -- made again, another text
+  b := pg_temp.run_all();
+  IF b IS DISTINCT FROM 'Bu tadbir suratlari shu raqamga yuborilgan' OR (SELECT count(*) FROM public.sms_messages WHERE phone = '+998901230005') <> 1 THEN RAISE EXCEPTION 'TEST R.C1 FAILED (made again): %', b; END IF;
+END $$;
+-- I4: counted on the event it was for, even after the voronka takes another event
+UPDATE public.crm_pipelines SET event_id = 'e1230000-0000-0000-0000-000000000002' WHERE id = 'c1230000-0000-0000-0000-000000000009';
+DO $$ BEGIN
+  IF (public.event_photos_status('e1230000-0000-0000-0000-000000000009')->>'sent') IS DISTINCT FROM '1' OR (public.event_photos_status('e1230000-0000-0000-0000-000000000002')->>'sent') IS DISTINCT FROM '0' THEN RAISE EXCEPTION 'TEST R.I4 FAILED'; END IF;
+END $$;
+-- I1: the voronka's event now has another code: it waits and tells, nothing is burnt
+UPDATE public.events SET date = ((now() AT TIME ZONE 'Asia/Tashkent')::date - 5) AT TIME ZONE 'Asia/Tashkent' WHERE id = 'e1230000-0000-0000-0000-000000000002';
+UPDATE public.event_photos SET url = 'https://x.uz/b', url_at = now() - interval '9 days' WHERE event_id = 'e1230000-0000-0000-0000-000000000002';
+INSERT INTO public.event_participants (id, event_id, full_name, phone, price) VALUES ('9a123000-0000-0000-0000-00000000000a', 'e1230000-0000-0000-0000-000000000002', 'Olti', '+998901230006', 100);
+UPDATE public.event_participants SET paid = 100 WHERE id = '9a123000-0000-0000-0000-00000000000a';
+DO $$ DECLARE x jsonb; BEGIN
+  x := public.crm_photos_scan();
+  IF jsonb_array_length(x) <> 1 OR EXISTS (SELECT 1 FROM public.crm_trigger_runs WHERE phone = '+998901230006') OR public.event_photos_status('e1230000-0000-0000-0000-000000000002')->>'state' IS DISTINCT FROM 'held' THEN RAISE EXCEPTION 'TEST R.I1 FAILED: % %', x, public.event_photos_status('e1230000-0000-0000-0000-000000000002'); END IF;
+END $$;
+-- …and a code standing in a switched-on trigger's text can't be changed under it
+UPDATE public.crm_pipelines SET event_id = 'e1230000-0000-0000-0000-000000000003' WHERE id = 'c1230000-0000-0000-0000-000000000009';
+INSERT INTO public.sms_templates (id, title, text, pattern, status, kind) VALUES ('71230000-0000-0000-0000-00000000000c', 'ev', 'x', 'https://api.fikryetakchilari.uz/r/ev', 'approved', 'reminder');
+UPDATE public.crm_triggers SET action_cfg = '{"template_id":"71230000-0000-0000-0000-00000000000c"}' WHERE id = 'f1230000-0000-0000-0000-000000000008';
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', 'a1230000-0000-0000-0000-000000000001', false);
+DO $$ DECLARE ok boolean := false; BEGIN BEGIN PERFORM public.set_event_photos('e1230000-0000-0000-0000-000000000003', 'kayzen', NULL); EXCEPTION WHEN check_violation THEN ok := SQLERRM LIKE '%triggeri%'; END; IF NOT ok THEN RAISE EXCEPTION 'TEST R.I1 FAILED (code changed under a trigger)'; END IF; END $$;
+RESET ROLE;
+-- I2: the link put on day 14 after the slot goes on day 15; put after day 14 — expired; a trigger switched on after that writes no false reason
+INSERT INTO public.event_participants (id, event_id, full_name, phone, price) VALUES ('9a123000-0000-0000-0000-00000000000b', 'e1230000-0000-0000-0000-000000000003', 'Yetti', '+998901230007', 100);
+UPDATE public.event_participants SET paid = 100 WHERE id = '9a123000-0000-0000-0000-00000000000b';
+UPDATE public.events SET date = ((now() AT TIME ZONE 'Asia/Tashkent')::date - 15) AT TIME ZONE 'Asia/Tashkent' WHERE id = 'e1230000-0000-0000-0000-000000000003';
+UPDATE public.event_photos SET url = 'https://x.uz/c', url_at = ((now() AT TIME ZONE 'Asia/Tashkent')::date::timestamp AT TIME ZONE 'Asia/Tashkent') - interval '1 minute' WHERE event_id = 'e1230000-0000-0000-0000-000000000003';
+UPDATE public.crm_triggers SET enabled_at = now() - interval '30 days' WHERE id = 'f1230000-0000-0000-0000-000000000008';
+DO $$ DECLARE a text; BEGIN a := pg_temp.run_all(); IF a IS DISTINCT FROM 'done' THEN RAISE EXCEPTION 'TEST R.I2 FAILED (day 15): %', a; END IF; END $$;
+UPDATE public.events SET date = ((now() AT TIME ZONE 'Asia/Tashkent')::date - 18) AT TIME ZONE 'Asia/Tashkent' WHERE id = 'e1230000-0000-0000-0000-000000000003';
+UPDATE public.crm_triggers SET enabled_at = now() - interval '1 hour' WHERE id = 'f1230000-0000-0000-0000-000000000008';
+DO $$ DECLARE n int := (SELECT count(*) FROM public.crm_trigger_runs); BEGIN PERFORM public.crm_photos_scan(); IF (SELECT count(*) FROM public.crm_trigger_runs) <> n THEN RAISE EXCEPTION 'TEST R.I2 FAILED (a false reason)'; END IF; END $$;

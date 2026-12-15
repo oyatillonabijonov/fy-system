@@ -131,6 +131,7 @@ export function draftError(d: TriggerDraft, stages: { id: string; is_lost: boole
   if (d.event === "at_datetime" && !d.event_cfg.at) return "Sana va soatni tanlang"
   if (d.event === "at_datetime" && fireAt(d)!.getTime() <= now) return "Bu sana va soat o'tib ketgan"
   if ((d.event === "event_before" || d.event === "event_after") && (!d.event_cfg.at || !Number.isInteger(d.event_cfg.days))) return "Kun va soatni kiriting"
+  if (d.event_cfg.photos && d.event_cfg.days! > 14) return "Suratlar SMS'i ko'pi bilan 14 kundan keyin"
   if (d.event_cfg.audience === "participants" && d.action !== "sms") return "Tadbir ishtirokchilariga faqat SMS yuboriladi"
   if (d.action === "task_open" && !c.text?.trim()) return "Vazifa matnini yozing"
   if (d.action === "stage_set") {
