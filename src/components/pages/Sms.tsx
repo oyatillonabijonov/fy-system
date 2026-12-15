@@ -5,7 +5,7 @@ import { useEvents } from "@/hooks/useEvents"
 import { usePipelines, useStages } from "@/hooks/useSotuv"
 import {
   useSmsRecipients, useEventClientIds, usePipelineClientIds, useSmsTemplates, useSaveSmsTemplate, useSubmitSmsTemplate,
-  useHideSmsTemplate, useDeleteSmsTemplate, useSyncSmsTemplates, useSendSmsTemplate, useSmsCampaigns, useSmsMessages, useCancelSmsCampaign,
+  useHideSmsTemplate, useSetSmsTemplateTag, useDeleteSmsTemplate, useSyncSmsTemplates, useSendSmsTemplate, useSmsCampaigns, useSmsMessages, useCancelSmsCampaign,
 } from "@/hooks/useSms"
 import { SMS_STATUS, TEMPLATE_STATUS, KIND_LABEL, type SmsTemplate } from "@/lib/supabase/queries/sms"
 import { blanks, fillTemplate, fitsTemplate, smsParts } from "@/lib/sms"
@@ -268,6 +268,8 @@ function Templates() {
   const submit = useSubmitSmsTemplate()
   const hide = useHideSmsTemplate()
   const del = useDeleteSmsTemplate()
+  const tag = useSetSmsTemplateTag()
+  const { data: events = [] } = useEvents()
   const [editing, setEditing] = useState<SmsTemplate | "new" | null>(null)
   const [showHidden, setShowHidden] = useState(false)
   // Opening the tab asks amo-sync for Eskiz's latest states once
@@ -299,6 +301,16 @@ function Templates() {
                   <span className="text-base font-semibold text-ink">{t.title}</span>
                   <span className={`h-6 px-2 inline-flex items-center rounded-full text-xs font-medium whitespace-nowrap ${TEMPLATE_STATUS[t.status].cls}`}>{TEMPLATE_STATUS[t.status].label}</span>
                   {t.kind && <span className="h-6 px-2 inline-flex items-center rounded-full bg-surface text-xs font-medium text-ink whitespace-nowrap">{KIND_LABEL[t.kind]}</span>}
+                  {t.status === "approved" && (
+                    // which event's triggers this text is for (119) — an ERP label, Eskiz's text is untouched
+                    <select aria-label="Tadbir belgisi" value={t.is_general ? "general" : t.event_id ?? ""}
+                      onChange={(e) => tag.mutate({ id: t.id, general: e.target.value === "general", eventId: e.target.value && e.target.value !== "general" ? e.target.value : null })}
+                      className="h-6 pl-2 pr-6 rounded-full bg-surface text-xs font-medium text-ink max-w-[14rem] truncate [field-sizing:content]">
+                      <option value="">Tadbir belgisi yo'q</option>
+                      <option value="general">Umumiy</option>
+                      {events.map((ev) => <option key={ev.id} value={ev.id}>{ev.name}</option>)}
+                    </select>
+                  )}
                 </div>
                 <p className="text-base text-ink whitespace-pre-wrap break-words">{t.text}</p>
                 {t.status === "rejected" && t.error && <p className="text-sm text-danger-text break-words">Eskiz: {t.error}</p>}
