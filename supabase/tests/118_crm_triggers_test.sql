@@ -382,7 +382,7 @@ DO $$ BEGIN
       WHERE id IN ('b1180000-0000-0000-0000-000000000110', 'b1180000-0000-0000-0000-000000000111', 'b1180000-0000-0000-0000-000000000112')) IS DISTINCT FROM '232'
   THEN RAISE EXCEPTION 'TEST 3.8 FAILED (round robin): %', (SELECT string_agg(right(responsible_user_id::text, 1), '' ORDER BY name) FROM public.crm_leads
       WHERE id IN ('b1180000-0000-0000-0000-000000000110', 'b1180000-0000-0000-0000-000000000111', 'b1180000-0000-0000-0000-000000000112')); END IF;
-  IF has_function_privilege('authenticated', 'public.crm_trigger_execute(bigint)', 'execute')
+  IF has_function_privilege('authenticated', 'public.crm_trigger_execute(bigint, boolean, text[])', 'execute')   -- 119's signature
      OR has_function_privilege('authenticated', 'public.crm_trigger_claim(int)', 'execute') THEN RAISE EXCEPTION 'TEST 3.9 FAILED (API roles can run the worker functions)'; END IF;
   RAISE NOTICE '118: OK';
 END $$;
