@@ -115,14 +115,14 @@ BEGIN
   -- L1: A -> B
   UPDATE public.crm_leads SET stage_id = 'd1180000-0000-0000-0000-00000000000b' WHERE id = 'b1180000-0000-0000-0000-000000000001';
   SELECT * INTO e FROM public.crm_lead_stage_entries WHERE lead_id = 'b1180000-0000-0000-0000-000000000001' ORDER BY id DESC LIMIT 1;
-  IF e.via <> 'user' OR e.stage_id <> 'd1180000-0000-0000-0000-00000000000b' THEN RAISE EXCEPTION 'TEST 2.2 FAILED (entry): %', to_jsonb(e); END IF;
+  IF e.via IS DISTINCT FROM 'user' OR e.stage_id IS DISTINCT FROM 'd1180000-0000-0000-0000-00000000000b' THEN RAISE EXCEPTION 'TEST 2.2 FAILED (entry): %', to_jsonb(e); END IF;
   SELECT * INTO r FROM public.crm_trigger_runs WHERE trigger_id = 'f1180000-0000-0000-0000-000000000011' AND lead_id = 'b1180000-0000-0000-0000-000000000001';
-  IF r.status <> 'pending' OR r.due_at <> e.entered_at + interval '5 min' OR r.event_key <> 'entry:' || e.id OR r.entry_id <> e.id THEN
+  IF r.status IS DISTINCT FROM 'pending' OR r.due_at IS DISTINCT FROM e.entered_at + interval '5 min' OR r.event_key IS DISTINCT FROM 'entry:' || e.id OR r.entry_id IS DISTINCT FROM e.id THEN
     RAISE EXCEPTION 'TEST 2.2 FAILED (run): %', to_jsonb(r); END IF;
   IF pg_temp.runs('12', '01') <> 0 OR pg_temp.runs('15', '01') <> 1 OR pg_temp.runs('16', '01') <> 1 THEN
     RAISE EXCEPTION 'TEST 2.2 FAILED (only enter events on a move)'; END IF;
   IF (SELECT due_at FROM public.crm_trigger_runs WHERE trigger_id = 'f1180000-0000-0000-0000-000000000015' AND lead_id = 'b1180000-0000-0000-0000-000000000001')
-     <> e.entered_at + interval '2 days' THEN RAISE EXCEPTION 'TEST 2.2 FAILED (2 day delay)'; END IF;
+     IS DISTINCT FROM e.entered_at + interval '2 days' THEN RAISE EXCEPTION 'TEST 2.2 FAILED (2 day delay)'; END IF;
   IF pg_temp.runs('13', '01') <> 0 OR pg_temp.runs('14', '01') <> 0 THEN RAISE EXCEPTION 'TEST 2.3 FAILED (disabled/archived queued)'; END IF;
 END $$;
 
@@ -132,7 +132,7 @@ VALUES ('b1180000-0000-0000-0000-000000000002', 'L2', 'c1180000-0000-0000-0000-0
 DO $$ BEGIN
   IF pg_temp.runs('12', '02') <> 1 OR pg_temp.runs('15', '02') <> 1 OR pg_temp.runs('11', '02') <> 0 THEN
     RAISE EXCEPTION 'TEST 2.2 FAILED (create events)'; END IF;
-  IF (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = 'b1180000-0000-0000-0000-000000000002') <> 'create' THEN
+  IF (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = 'b1180000-0000-0000-0000-000000000002') IS DISTINCT FROM 'create' THEN
     RAISE EXCEPTION 'TEST 2.2 FAILED (create entry)'; END IF;
 END $$;
 
@@ -142,7 +142,7 @@ DO $$ BEGIN
   UPDATE public.crm_leads SET stage_id = 'd1180000-0000-0000-0000-00000000000b' WHERE id = 'b1180000-0000-0000-0000-000000000003';
 END $$;
 DO $$ BEGIN
-  IF (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = 'b1180000-0000-0000-0000-000000000003' ORDER BY id DESC LIMIT 1) <> 'bulk'
+  IF (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = 'b1180000-0000-0000-0000-000000000003' ORDER BY id DESC LIMIT 1) IS DISTINCT FROM 'bulk'
      OR (SELECT count(*) FROM public.crm_trigger_runs WHERE lead_id = 'b1180000-0000-0000-0000-000000000003') <> 0 THEN
     RAISE EXCEPTION 'TEST 2.4 FAILED (bulk queued something)'; END IF;
 END $$;
@@ -155,7 +155,7 @@ INSERT INTO public.crm_tasks (lead_id, kind, text, due_date) VALUES ('b1180000-0
 UPDATE public.crm_leads SET stage_id = 'd1180000-0000-0000-0000-00000000000a' WHERE id = 'b1180000-0000-0000-0000-000000000001';
 DO $$ BEGIN
   IF pg_temp.runs('11', '01', 'cancelled') <> 1 OR (SELECT reason FROM public.crm_trigger_runs WHERE trigger_id = 'f1180000-0000-0000-0000-000000000011'
-       AND lead_id = 'b1180000-0000-0000-0000-000000000001') <> 'Bosqichdan chiqdi' THEN RAISE EXCEPTION 'TEST 2.5 FAILED (run not cancelled)'; END IF;
+       AND lead_id = 'b1180000-0000-0000-0000-000000000001') IS DISTINCT FROM 'Bosqichdan chiqdi' THEN RAISE EXCEPTION 'TEST 2.5 FAILED (run not cancelled)'; END IF;
   IF NOT (SELECT is_done FROM public.crm_tasks WHERE text = 'trigger task') OR (SELECT is_done FROM public.crm_tasks WHERE text = 'manual task') THEN
     RAISE EXCEPTION 'TEST 2.5 FAILED (tasks)'; END IF;
 END $$;
@@ -181,7 +181,7 @@ DO $$ BEGIN
       WHERE t.pipeline_id = 'c1180000-0000-0000-0000-000000000001' AND r.status = 'pending') <> 0 THEN
     RAISE EXCEPTION 'TEST 2.7 FAILED (pending left after switch off)'; END IF;
   IF pg_temp.runs('12', '02') <> 1 OR (SELECT reason FROM public.crm_trigger_runs WHERE trigger_id = 'f1180000-0000-0000-0000-000000000012'
-       AND lead_id = 'b1180000-0000-0000-0000-000000000002') <> 'Voronka triggerlari o''chirildi' THEN RAISE EXCEPTION 'TEST 2.7 FAILED (reason)'; END IF;
+       AND lead_id = 'b1180000-0000-0000-0000-000000000002') IS DISTINCT FROM 'Voronka triggerlari o''chirildi' THEN RAISE EXCEPTION 'TEST 2.7 FAILED (reason)'; END IF;
   IF (SELECT count(*) FROM public.crm_trigger_runs WHERE lead_id = 'b1180000-0000-0000-0000-000000000004') <> 0 THEN
     RAISE EXCEPTION 'TEST 2.7 FAILED (queued while off)'; END IF;
 END $$;
@@ -208,7 +208,7 @@ DO $$ BEGIN
 END $$;
 DO $$ BEGIN
   IF pg_temp.runs('18', '05') <> 0 OR pg_temp.runs('11', '05') <> 1 THEN RAISE EXCEPTION 'TEST 2.9 FAILED (loop guard)'; END IF;
-  IF (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = 'b1180000-0000-0000-0000-000000000005' ORDER BY id DESC LIMIT 1) <> 'trigger' THEN
+  IF (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = 'b1180000-0000-0000-0000-000000000005' ORDER BY id DESC LIMIT 1) IS DISTINCT FROM 'trigger' THEN
     RAISE EXCEPTION 'TEST 2.9 FAILED (via trigger)'; END IF;
 END $$;
 
@@ -224,22 +224,22 @@ DO $$
 DECLARE v uuid;
 BEGIN
   SELECT id INTO v FROM public.crm_leads WHERE pipeline_id = 'c1180000-0000-0000-0000-000000000001' AND client_id = '0c118000-0000-0000-0000-000000000001';
-  IF v IS NULL OR (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = v) <> 'bulk'
+  IF v IS NULL OR (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = v) IS DISTINCT FROM 'bulk'
      OR (SELECT count(*) FROM public.crm_trigger_runs WHERE lead_id = v) <> 0 THEN RAISE EXCEPTION 'TEST 2.10 FAILED (copy queued)'; END IF;
 END $$;
 
 -- ── Task 3: due maths, claim, execute (a fresh voronka Q; P's leftovers out of the way)
 UPDATE public.crm_trigger_runs SET status = 'cancelled' WHERE status = 'pending';
 DO $$ BEGIN
-  IF public.crm_task_due('2026-12-19 17:00+05', '{"type":"next_workday","at":"11:00"}') <> '2026-12-21 11:00+05'
+  IF public.crm_task_due('2026-12-19 17:00+05', '{"type":"next_workday","at":"11:00"}') IS DISTINCT FROM '2026-12-21 11:00+05'
   THEN RAISE EXCEPTION 'TEST 3.1 FAILED (next workday from Saturday): %', public.crm_task_due('2026-12-19 17:00+05', '{"type":"next_workday","at":"11:00"}'); END IF;
-  IF public.crm_task_due('2026-12-15 17:30+05', '{"type":"work_hours","amount":1}') <> '2026-12-16 09:30+05'
+  IF public.crm_task_due('2026-12-15 17:30+05', '{"type":"work_hours","amount":1}') IS DISTINCT FROM '2026-12-16 09:30+05'
   THEN RAISE EXCEPTION 'TEST 3.1 FAILED (work hours over the evening)'; END IF;
-  IF public.crm_task_due('2026-12-15 20:00+05', '{"type":"work_hours","amount":1}') <> '2026-12-16 10:00+05'
+  IF public.crm_task_due('2026-12-15 20:00+05', '{"type":"work_hours","amount":1}') IS DISTINCT FROM '2026-12-16 10:00+05'
   THEN RAISE EXCEPTION 'TEST 3.1 FAILED (work hours from the night)'; END IF;
-  IF public.crm_task_due('2026-12-19 17:30+05', '{"type":"work_hours","amount":1}') <> '2026-12-21 09:30+05'
+  IF public.crm_task_due('2026-12-19 17:30+05', '{"type":"work_hours","amount":1}') IS DISTINCT FROM '2026-12-21 09:30+05'
   THEN RAISE EXCEPTION 'TEST 3.1 FAILED (work hours over Sunday)'; END IF;
-  IF public.crm_task_due('2026-12-15 17:30+05', '{"type":"after","amount":2,"unit":"day"}') <> '2026-12-17 17:30+05'
+  IF public.crm_task_due('2026-12-15 17:30+05', '{"type":"after","amount":2,"unit":"day"}') IS DISTINCT FROM '2026-12-17 17:30+05'
   THEN RAISE EXCEPTION 'TEST 3.1 FAILED (after 2 days)'; END IF;
 END $$;
 
@@ -292,16 +292,16 @@ DECLARE ids bigint[];
 BEGIN
   SELECT array_agg(c) INTO ids FROM public.crm_trigger_claim(20) c;
   IF ids IS DISTINCT FROM ARRAY[pg_temp.run_of('31', '01')] THEN RAISE EXCEPTION 'TEST 3.2 FAILED (claim): %', ids; END IF;
-  IF (SELECT status || attempts FROM public.crm_trigger_runs WHERE id = ids[1]) <> 'running1' THEN RAISE EXCEPTION 'TEST 3.2 FAILED (marked)'; END IF;
+  IF (SELECT status || attempts FROM public.crm_trigger_runs WHERE id = ids[1]) IS DISTINCT FROM 'running1' THEN RAISE EXCEPTION 'TEST 3.2 FAILED (marked)'; END IF;
   IF EXISTS (SELECT 1 FROM public.crm_trigger_claim(20)) THEN RAISE EXCEPTION 'TEST 3.2 FAILED (claimed twice)'; END IF;
   -- task_open: owner, due, mark, feed
-  IF public.crm_trigger_execute(ids[1])->>'status' <> 'done' THEN RAISE EXCEPTION 'TEST 3.4 FAILED (task_open status)'; END IF;
+  IF public.crm_trigger_execute(ids[1])->>'status' IS DISTINCT FROM 'done' THEN RAISE EXCEPTION 'TEST 3.4 FAILED (task_open status)'; END IF;
   IF NOT EXISTS (SELECT 1 FROM public.crm_tasks WHERE lead_id = 'b1180000-0000-0000-0000-000000000101' AND trigger_run_id = ids[1]
                  AND assignee_id = 'a1180000-0000-0000-0000-000000000002' AND kind = 'call' AND text = 'Qo''ng''iroq qiling'
                  AND due_date = now() + interval '30 min' AND NOT is_done) THEN RAISE EXCEPTION 'TEST 3.4 FAILED (task)'; END IF;
   IF NOT EXISTS (SELECT 1 FROM public.crm_notes WHERE lead_id = 'b1180000-0000-0000-0000-000000000101' AND kind = 'trigger'
                  AND text = 'Trigger «Qo''ng''iroq»: vazifa ochildi' AND meta->>'run_id' = ids[1]::text) THEN RAISE EXCEPTION 'TEST 3.4 FAILED (feed)'; END IF;
-  IF public.crm_trigger_execute(ids[1])->>'status' <> 'noop' THEN RAISE EXCEPTION 'TEST 3.2 FAILED (executed twice)'; END IF;
+  IF public.crm_trigger_execute(ids[1])->>'status' IS DISTINCT FROM 'noop' THEN RAISE EXCEPTION 'TEST 3.2 FAILED (executed twice)'; END IF;
 END $$;
 
 -- an open call task already there: no second one
@@ -311,7 +311,7 @@ DO $$
 DECLARE x jsonb;
 BEGIN
   x := pg_temp.exec(pg_temp.run_of('31', '03'));   -- a separate statement: a query's subselects see its start snapshot
-  IF x->>'status' <> 'skipped' OR x->>'reason' <> 'Ochiq qo''ng''iroq vazifasi bor'
+  IF x->>'status' IS DISTINCT FROM 'skipped' OR x->>'reason' IS DISTINCT FROM 'Ochiq qo''ng''iroq vazifasi bor'
      OR (SELECT count(*) FROM public.crm_tasks WHERE lead_id = 'b1180000-0000-0000-0000-000000000103') <> 1
   THEN RAISE EXCEPTION 'TEST 3.4 FAILED (duplicate call task): %', x; END IF;
 END $$;
@@ -324,10 +324,10 @@ SELECT pg_temp.move('04', 'b3');
 DO $$
 DECLARE o bigint := (SELECT id FROM old_run); x jsonb;
 BEGIN
-  IF (SELECT status FROM public.crm_trigger_runs WHERE id = o) <> 'cancelled' THEN RAISE EXCEPTION 'TEST 3.3 FAILED (old run not cancelled)'; END IF;
+  IF (SELECT status FROM public.crm_trigger_runs WHERE id = o) IS DISTINCT FROM 'cancelled' THEN RAISE EXCEPTION 'TEST 3.3 FAILED (old run not cancelled)'; END IF;
   x := pg_temp.exec(o);
-  IF x->>'status' <> 'skipped' OR x->>'reason' <> 'Bitim bosqichdan chiqqan' THEN RAISE EXCEPTION 'TEST 3.3 FAILED (stale run executed): %', x; END IF;
-  IF pg_temp.exec(pg_temp.run_of('31', '04'))->>'status' <> 'done' THEN RAISE EXCEPTION 'TEST 3.3 FAILED (new run)'; END IF;
+  IF x->>'status' IS DISTINCT FROM 'skipped' OR x->>'reason' IS DISTINCT FROM 'Bitim bosqichdan chiqqan' THEN RAISE EXCEPTION 'TEST 3.3 FAILED (stale run executed): %', x; END IF;
+  IF pg_temp.exec(pg_temp.run_of('31', '04'))->>'status' IS DISTINCT FROM 'done' THEN RAISE EXCEPTION 'TEST 3.3 FAILED (new run)'; END IF;
 END $$;
 
 -- tasks_close: all vs only the triggers' own
@@ -342,7 +342,7 @@ BEGIN
   IF (x->'result'->>'closed')::int <> 2 OR EXISTS (SELECT 1 FROM public.crm_tasks WHERE lead_id = 'b1180000-0000-0000-0000-000000000105' AND NOT is_done)
   THEN RAISE EXCEPTION 'TEST 3.5 FAILED (close all)'; END IF;
   PERFORM pg_temp.exec(pg_temp.run_of('33', '06'));
-  IF (SELECT string_agg(text, ',' ORDER BY text) FROM public.crm_tasks WHERE lead_id = 'b1180000-0000-0000-0000-000000000106' AND NOT is_done) <> 'man'
+  IF (SELECT string_agg(text, ',' ORDER BY text) FROM public.crm_tasks WHERE lead_id = 'b1180000-0000-0000-0000-000000000106' AND NOT is_done) IS DISTINCT FROM 'man'
   THEN RAISE EXCEPTION 'TEST 3.5 FAILED (close trigger only)'; END IF;
 END $$;
 
@@ -353,13 +353,13 @@ DO $$
 DECLARE r jsonb;
 BEGIN
   r := pg_temp.exec(pg_temp.run_of('34', '07'));
-  IF r->>'status' <> 'failed' OR r->>'reason' NOT LIKE '%Yutqazish sababini tanlang%' THEN RAISE EXCEPTION 'TEST 3.6 FAILED (no reason): %', r; END IF;
-  IF (SELECT stage_id FROM public.crm_leads WHERE id = 'b1180000-0000-0000-0000-000000000107') <> 'd1180000-0000-0000-0000-0000000000e3'
+  IF r->>'status' IS DISTINCT FROM 'failed' OR r->>'reason' NOT LIKE '%Yutqazish sababini tanlang%' THEN RAISE EXCEPTION 'TEST 3.6 FAILED (no reason): %', r; END IF;
+  IF (SELECT stage_id FROM public.crm_leads WHERE id = 'b1180000-0000-0000-0000-000000000107') IS DISTINCT FROM 'd1180000-0000-0000-0000-0000000000e3'
   THEN RAISE EXCEPTION 'TEST 3.6 FAILED (moved without a reason)'; END IF;
-  IF pg_temp.exec(pg_temp.run_of('35', '08'))->>'status' <> 'done' THEN RAISE EXCEPTION 'TEST 3.6 FAILED (with a reason)'; END IF;
-  IF (SELECT stage_id::text || loss_reason FROM public.crm_leads WHERE id = 'b1180000-0000-0000-0000-000000000108') <> 'd1180000-0000-0000-0000-0000000000ffJavob bermadi'
+  IF pg_temp.exec(pg_temp.run_of('35', '08'))->>'status' IS DISTINCT FROM 'done' THEN RAISE EXCEPTION 'TEST 3.6 FAILED (with a reason)'; END IF;
+  IF (SELECT stage_id::text || loss_reason FROM public.crm_leads WHERE id = 'b1180000-0000-0000-0000-000000000108') IS DISTINCT FROM 'd1180000-0000-0000-0000-0000000000ffJavob bermadi'
   THEN RAISE EXCEPTION 'TEST 3.6 FAILED (not moved)'; END IF;
-  IF (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = 'b1180000-0000-0000-0000-000000000108' ORDER BY id DESC LIMIT 1) <> 'trigger'
+  IF (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = 'b1180000-0000-0000-0000-000000000108' ORDER BY id DESC LIMIT 1) IS DISTINCT FROM 'trigger'
      OR pg_temp.run_of('38', '08') IS NOT NULL OR pg_temp.run_of('39', '08') IS NULL THEN RAISE EXCEPTION 'TEST 3.6 FAILED (loop guard)'; END IF;
   IF current_setting('fy.by_trigger', true) = 'on' THEN RAISE EXCEPTION 'TEST 3.6 FAILED (flag left on)'; END IF;
 END $$;
@@ -369,7 +369,7 @@ SELECT pg_temp.move('09', 'b3');
 UPDATE public.crm_trigger_runs SET status = 'running', attempts = 1, started_at = now() WHERE id = pg_temp.run_of('31', '09');
 UPDATE public.crm_triggers SET enabled = false WHERE id = 'f1180000-0000-0000-0000-000000000031';
 DO $$ BEGIN
-  IF public.crm_trigger_execute(pg_temp.run_of('31', '09'))->>'reason' <> 'Trigger o''chiq' THEN RAISE EXCEPTION 'TEST 3.7 FAILED (switched off)'; END IF;
+  IF public.crm_trigger_execute(pg_temp.run_of('31', '09'))->>'reason' IS DISTINCT FROM 'Trigger o''chiq' THEN RAISE EXCEPTION 'TEST 3.7 FAILED (switched off)'; END IF;
 END $$;
 
 -- owner round robin, the inactive one skipped (each step its own transaction)
@@ -379,10 +379,35 @@ SELECT pg_temp.exec(pg_temp.run_of('36', '11'));
 SELECT pg_temp.exec(pg_temp.run_of('36', '12'));
 DO $$ BEGIN
   IF (SELECT string_agg(right(responsible_user_id::text, 1), '' ORDER BY name) FROM public.crm_leads
-      WHERE id IN ('b1180000-0000-0000-0000-000000000110', 'b1180000-0000-0000-0000-000000000111', 'b1180000-0000-0000-0000-000000000112')) <> '232'
+      WHERE id IN ('b1180000-0000-0000-0000-000000000110', 'b1180000-0000-0000-0000-000000000111', 'b1180000-0000-0000-0000-000000000112')) IS DISTINCT FROM '232'
   THEN RAISE EXCEPTION 'TEST 3.8 FAILED (round robin): %', (SELECT string_agg(right(responsible_user_id::text, 1), '' ORDER BY name) FROM public.crm_leads
       WHERE id IN ('b1180000-0000-0000-0000-000000000110', 'b1180000-0000-0000-0000-000000000111', 'b1180000-0000-0000-0000-000000000112')); END IF;
   IF has_function_privilege('authenticated', 'public.crm_trigger_execute(bigint)', 'execute')
      OR has_function_privilege('authenticated', 'public.crm_trigger_claim(int)', 'execute') THEN RAISE EXCEPTION 'TEST 3.9 FAILED (API roles can run the worker functions)'; END IF;
   RAISE NOTICE '118: OK';
+END $$;
+
+-- ── Review fixes
+-- editing a trigger (stage, action, cfg, delay) cancels its pending runs; a run already handed to a worker
+-- whose trigger now points at another stage is skipped
+UPDATE public.crm_triggers SET enabled = true WHERE id = 'f1180000-0000-0000-0000-000000000031';
+SELECT pg_temp.move('01', 'a3'), pg_temp.move('01', 'b3');
+UPDATE public.crm_triggers SET action_cfg = action_cfg || '{"text":"Yangi matn"}' WHERE id = 'f1180000-0000-0000-0000-000000000031';
+DO $$ BEGIN
+  IF (SELECT status || ':' || coalesce(reason, '') FROM public.crm_trigger_runs WHERE id = pg_temp.run_of('31', '01')) IS DISTINCT FROM 'cancelled:Trigger o''zgartirildi'
+  THEN RAISE EXCEPTION 'TEST R.2 FAILED (edit cancels pending): %', (SELECT status || ':' || coalesce(reason, '') FROM public.crm_trigger_runs WHERE id = pg_temp.run_of('31', '01')); END IF;
+END $$;
+SELECT pg_temp.move('02', 'a3'), pg_temp.move('02', 'b3');
+UPDATE public.crm_trigger_runs SET status = 'running', attempts = 1, started_at = now() WHERE id = pg_temp.run_of('31', '02');
+UPDATE public.crm_triggers SET stage_id = 'd1180000-0000-0000-0000-0000000000c3' WHERE id = 'f1180000-0000-0000-0000-000000000031';
+DO $$
+DECLARE x jsonb;
+BEGIN
+  x := public.crm_trigger_execute(pg_temp.run_of('31', '02'));
+  IF x->>'reason' IS DISTINCT FROM 'Trigger o''zgartirildi' THEN RAISE EXCEPTION 'TEST R.2 FAILED (moved trigger ran on the old stage): %', x; END IF;
+END $$;
+-- the migration sets the legacy flags without rewriting existing voronkalar (no UPDATE: updated_* untouched)
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM public.crm_pipelines WHERE name = 'Umumiy' AND (triggers_enabled OR NOT triggers_legacy))
+  THEN RAISE EXCEPTION 'TEST R.3 FAILED (pre-existing voronka not legacy/off)'; END IF;
 END $$;

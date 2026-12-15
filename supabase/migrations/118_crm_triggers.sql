@@ -4,10 +4,14 @@
 -- Existing voronkalar are switched OFF (legacy; only an admin turns them on). This migration queues nothing.
 
 -- ── Voronka switch
+-- No UPDATE (it would fire 114's touch trigger and rewrite every voronka's updated_at/updated_by): the columns are
+-- added with the legacy values, which existing rows take, then the defaults for new voronkalar are set.
 ALTER TABLE public.crm_pipelines
-  ADD COLUMN IF NOT EXISTS triggers_enabled boolean NOT NULL DEFAULT true,
-  ADD COLUMN IF NOT EXISTS triggers_legacy  boolean NOT NULL DEFAULT false;
-UPDATE public.crm_pipelines SET triggers_enabled = false, triggers_legacy = true;
+  ADD COLUMN IF NOT EXISTS triggers_enabled boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS triggers_legacy  boolean NOT NULL DEFAULT true;
+ALTER TABLE public.crm_pipelines
+  ALTER COLUMN triggers_enabled SET DEFAULT true,
+  ALTER COLUMN triggers_legacy  SET DEFAULT false;
 
 -- ── Triggers: event + delay + action. Deleting = archived_at (kept for history).
 CREATE TABLE IF NOT EXISTS public.crm_triggers (
@@ -194,13 +198,17 @@ CREATE TRIGGER trigger_crm_lead_entry AFTER INSERT OR UPDATE OF stage_id ON publ
 CREATE OR REPLACE FUNCTION public.crm_trigger_off()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-  UPDATE public.crm_trigger_runs SET status = 'cancelled', reason = 'Trigger o''chirildi', finished_at = now()
+  UPDATE public.crm_trigger_runs
+  SET status = 'cancelled', finished_at = now(),
+      reason = CASE WHEN NEW.enabled AND NEW.archived_at IS NULL THEN 'Trigger o''zgartirildi' ELSE 'Trigger o''chirildi' END
   WHERE trigger_id = NEW.id AND status = 'pending';
   RETURN NULL;
 END $$;
 DROP TRIGGER IF EXISTS trigger_crm_trigger_off ON public.crm_triggers;
-CREATE TRIGGER trigger_crm_trigger_off AFTER UPDATE OF enabled, archived_at ON public.crm_triggers
-  FOR EACH ROW WHEN ((OLD.enabled AND NOT NEW.enabled) OR (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL))
+CREATE TRIGGER trigger_crm_trigger_off AFTER UPDATE ON public.crm_triggers
+  FOR EACH ROW WHEN ((OLD.enabled AND NOT NEW.enabled) OR (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)
+    OR (OLD.pipeline_id, OLD.stage_id, OLD.event, OLD.action, OLD.action_cfg, OLD.delay_amount, OLD.delay_unit)
+       IS DISTINCT FROM (NEW.pipeline_id, NEW.stage_id, NEW.event, NEW.action, NEW.action_cfg, NEW.delay_amount, NEW.delay_unit))
   EXECUTE FUNCTION public.crm_trigger_off();
 
 -- The voronka switch off: every pending run of its triggers goes (each trigger keeps its own state)
@@ -390,13 +398,17 @@ BEGIN
   SELECT * INTO r FROM public.crm_trigger_runs WHERE id = p_run FOR UPDATE;
   IF NOT FOUND OR r.status <> 'running' THEN RETURN jsonb_build_object('status', 'noop'); END IF;
   SELECT * INTO t FROM public.crm_triggers WHERE id = r.trigger_id;
-  SELECT * INTO l FROM public.crm_leads WHERE id = r.lead_id;
+  -- the lock first: a seller's move in flight commits before we look (its entry is then the latest), and no move
+  -- starts while we act — otherwise a stale run could override the seller's choice
+  SELECT * INTO l FROM public.crm_leads WHERE id = r.lead_id FOR UPDATE;
   c := t.action_cfg;
 
   IF NOT EXISTS (SELECT 1 FROM public.crm_pipelines WHERE id = t.pipeline_id AND triggers_enabled) THEN
     v_status := 'skipped'; v_reason := 'Voronka triggerlari o''chiq';
   ELSIF NOT t.enabled OR t.archived_at IS NOT NULL THEN
     v_status := 'skipped'; v_reason := 'Trigger o''chiq';
+  ELSIF t.stage_id IS DISTINCT FROM (SELECT stage_id FROM public.crm_lead_stage_entries WHERE id = r.entry_id) THEN
+    v_status := 'skipped'; v_reason := 'Trigger o''zgartirildi';
   ELSIF l.id IS NULL OR r.entry_id IS DISTINCT FROM (SELECT max(id) FROM public.crm_lead_stage_entries WHERE lead_id = l.id) THEN
     v_status := 'skipped'; v_reason := 'Bitim bosqichdan chiqqan';
   ELSE

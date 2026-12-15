@@ -44,13 +44,40 @@ describe("runTriggers on a real database", () => {
     expect(await tasks(l)).toBe(1)
   })
 
-  run("two concurrent ticks", async () => {
+  run("two concurrent ticks: a claim never waits for or shares another's runs", async () => {
     const ls = [await lead(), await lead(), await lead()]
     for (const l of ls) await move(l, B)
-    await Promise.all([runTriggers(sql!), runTriggers(sql!)])
+    const a = await sql!.reserve()   // worker 1, its claim not committed yet
+    try {
+      await a`begin`
+      const mine = await a<{ id: string }[]>`select crm_trigger_claim as id from crm_trigger_claim(20)`
+      expect(mine.length).toBe(3)
+      const late = new Promise<"blocked">((r) => setTimeout(() => r("blocked"), 2000))
+      const other = await Promise.race([sql!`select crm_trigger_claim as id from crm_trigger_claim(20)`, late])   // worker 2
+      expect(other === "blocked" ? other : other.length).toBe(0)
+      await a`rollback`
+    } finally { a.release() }
+    await runTriggers(sql!)
     for (const l of ls) expect(await tasks(l)).toBe(1)
-    const st = await sql!<{ status: string }[]>`select r.status from crm_trigger_runs r where r.lead_id in ${sql!(ls)}`
-    expect(st.map((s) => s.status)).toEqual(["done", "done", "done"])
+  })
+
+  run("a seller's move in flight wins over a run already handed out", async () => {
+    const l = await lead()
+    await move(l, B)
+    const [run] = await sql!<{ id: string }[]>`select crm_trigger_claim as id from crm_trigger_claim(20)`
+    const seller = await sql!.reserve()
+    try {
+      await seller`begin`
+      await seller`update crm_leads set stage_id = ${A} where id = ${l}`   // not committed yet
+      // .then() sends it now (postgres.js queries are lazy); it must reach the lead before the seller commits
+      const exec = sql!<{ r: { status: string; reason: string } }[]>`select crm_trigger_execute(${run.id}) as r`.then((rows) => rows)
+      await new Promise((r) => setTimeout(r, 300))
+      await seller`commit`
+      const [{ r }] = await exec
+      expect(r).toEqual({ status: "skipped", reason: "Bitim bosqichdan chiqqan", result: null } as never)
+    } finally { seller.release() }
+    const open = await sql!<{ n: number }[]>`select count(*)::int as n from crm_tasks where lead_id = ${l} and not is_done`
+    expect(open[0].n).toBe(0)
   })
 
   run("a failing run doesn't stop others", async () => {
