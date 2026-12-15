@@ -1,6 +1,6 @@
 # CRM triggers — Part 3: the screen — Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Layout chosen: variant A (columns; stacked on a phone).
+> **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Layouts (owner, 2026-12-15): BOTH A (Ustunlar) and B (Ro'yxat), a switch on top, the choice kept per person in `localStorage.fy_triggers_view`; a phone opens on Ro'yxat.
 
 **Goal:** `/sotuv/triggerlar?p=<voronka>` — see, build, switch, drag, copy, archive triggers, and read their history.
 
