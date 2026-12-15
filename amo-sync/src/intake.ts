@@ -15,6 +15,7 @@ import { handleConnector, isConnectorPath } from "./mcp"
 import { handleTg } from "./tguser/http"
 import { handlePbx, pbxSyncedAt } from "./pbx"
 import { handleSms } from "./sms"
+import { handleTriggers } from "./triggers"
 import { handleFy } from "./fyApp"
 
 const PORT = Number(process.env.INTAKE_PORT ?? 8787)
@@ -237,6 +238,7 @@ export function startIntake(sql: Sql): void {
       if (url.pathname.startsWith("/hooks/pbx/")) return handlePbx(req, sql, url.pathname.slice("/hooks/pbx/".length))
       if (url.pathname === "/hooks/health") return health(sql)
       if (url.pathname.startsWith("/hooks/sms/")) return handleSms(req, sql, url)
+      if (url.pathname === "/hooks/triggers/test-sms") return handleTriggers(req, sql)
       if (url.pathname === "/hooks/fb-lead") return handleFbLead(req, sql, url)
       if (url.pathname.startsWith("/hooks/tg/")) return handleTg(req, sql, url.pathname.slice("/hooks/tg/".length))
       if (url.pathname.startsWith("/hooks/fy/")) return handleFy(req, sql, url.pathname.slice("/hooks/fy/".length))
