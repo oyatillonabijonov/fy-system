@@ -33,23 +33,24 @@ BEGIN
   END IF;
   UPDATE public.sms_templates
   SET event_id = CASE WHEN p_general THEN NULL ELSE p_event END, is_general = COALESCE(p_general, false)
-  WHERE public.sms_text_key(text) = (SELECT public.sms_text_key(text) FROM public.sms_templates WHERE id = p_template);
+  WHERE public.sms_text_key(COALESCE(pattern, text)) = (SELECT public.sms_text_key(COALESCE(pattern, text)) FROM public.sms_templates WHERE id = p_template);
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END $$;
 REVOKE ALL ON FUNCTION public.set_sms_template_tag(uuid, uuid, boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.set_sms_template_tag(uuid, uuid, boolean) TO authenticated;
 
--- The trigger form's text list: approved, visible, blank-free, one per text; this voronka's event first
+-- The trigger form's text list: approved, visible, a fixed text (Eskiz's pattern without %w / %d), one per text;
+-- this voronka's event first. The text shown is Eskiz's approved pattern — exactly what a trigger sends.
 CREATE OR REPLACE FUNCTION public.trigger_sms_templates(p_pipeline uuid)
 RETURNS TABLE (id uuid, text text, eskiz_id int, kind text, event_id uuid, is_general boolean, scope text)
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = public, pg_temp AS $$
   WITH ev AS (SELECT event_id FROM public.crm_pipelines WHERE id = p_pipeline),
   one AS (
-    SELECT DISTINCT ON (public.sms_text_key(t.text)) t.id, t.text, t.eskiz_id, t.kind, t.event_id, t.is_general
+    SELECT DISTINCT ON (public.sms_text_key(t.pattern)) t.id, t.pattern AS text, t.eskiz_id, t.kind, t.event_id, t.is_general
     FROM public.sms_templates t
-    WHERE t.status = 'approved' AND NOT t.hidden AND t.kind IS NOT NULL AND t.text !~ '\{[^{}]+\}'
-    ORDER BY public.sms_text_key(t.text), (t.kind = 'reminder') DESC, t.eskiz_id NULLS LAST, t.created_at
+    WHERE t.status = 'approved' AND NOT t.hidden AND t.kind IS NOT NULL AND t.pattern IS NOT NULL AND t.pattern !~ '%w|%d'
+    ORDER BY public.sms_text_key(t.pattern), (t.kind = 'reminder') DESC, t.eskiz_id NULLS LAST, t.created_at
   )
   SELECT o.id, o.text, o.eskiz_id, o.kind, o.event_id, o.is_general,
          CASE WHEN o.is_general THEN 'general'
@@ -144,7 +145,8 @@ BEGIN
         SELECT * INTO tp FROM public.sms_templates WHERE id = (c->>'template_id')::uuid;
         SELECT * INTO cl FROM public.clients WHERE id = l.client_id;
         v_imp := COALESCE((c->>'important')::boolean, false);
-        IF tp.id IS NULL OR tp.status <> 'approved' OR tp.hidden OR tp.kind IS NULL OR tp.text ~ '\{[^{}]+\}' THEN
+        -- what goes out is Eskiz's approved pattern (a moderator may have changed our text), and only a fixed one
+        IF tp.id IS NULL OR tp.status <> 'approved' OR tp.hidden OR tp.kind IS NULL OR tp.pattern IS NULL OR tp.pattern ~ '%w|%d' THEN
           v_status := 'skipped'; v_reason := 'Shablon yaroqsiz';
         ELSIF cl.id IS NULL THEN
           v_status := 'skipped'; v_reason := 'Mijoz yo''q';
@@ -158,32 +160,37 @@ BEGIN
                                        AND (COALESCE(e2.end_date, e2.date) AT TIME ZONE 'Asia/Tashkent')::date >= v_today))) THEN
           v_status := 'skipped'; v_reason := 'Tadbir o''tgan';
         ELSE
-          v_key := public.sms_text_key(tp.text);
+          v_key := public.sms_text_key(tp.pattern);
+          v_dry := p_dry_run AND NOT (cl.phone = ANY (COALESCE(p_test_phones, '{}')));
           -- one number at a time: two runs for the same phone can't both pass the limits
           PERFORM pg_advisory_xact_lock(hashtext('sms:' || cl.phone));
+          -- the limits count only sends of the same kind: dry runs don't use up the real ones
           -- ponytail: limits count done sms runs by result jsonb (no index on phone); a column + index if runs grow large
           SELECT sms_per_lead_max INTO v_max FROM public.crm_pipelines WHERE id = l.pipeline_id;
-          IF EXISTS (SELECT 1 FROM public.crm_trigger_runs x WHERE x.lead_id = l.id AND x.status = 'done' AND x.result->>'text_key' = v_key) THEN
+          IF EXISTS (SELECT 1 FROM public.crm_trigger_runs x WHERE x.lead_id = l.id AND x.status = 'done' AND x.result->>'text_key' = v_key
+                AND COALESCE((x.result->>'dry_run')::boolean, false) = v_dry) THEN
             v_status := 'skipped'; v_reason := 'Bu matn bitimga yuborilgan';
           ELSIF EXISTS (SELECT 1 FROM public.crm_trigger_runs x WHERE x.status = 'done' AND x.result->>'phone' = cl.phone
-                        AND x.result->>'text_key' = v_key AND (x.finished_at AT TIME ZONE 'Asia/Tashkent')::date = v_today) THEN
+                        AND x.result->>'text_key' = v_key AND (x.finished_at AT TIME ZONE 'Asia/Tashkent')::date = v_today
+                AND COALESCE((x.result->>'dry_run')::boolean, false) = v_dry) THEN
             v_status := 'skipped'; v_reason := 'Bugun shu raqamga yuborilgan';
           ELSIF NOT v_imp AND (SELECT count(*) FROM public.crm_trigger_runs x WHERE x.lead_id = l.id AND x.status = 'done'
-                               AND x.result ? 'text_key' AND NOT COALESCE((x.result->>'important')::boolean, false)) >= v_max THEN
+                               AND x.result ? 'text_key' AND NOT COALESCE((x.result->>'important')::boolean, false)
+                AND COALESCE((x.result->>'dry_run')::boolean, false) = v_dry) >= v_max THEN
             v_status := 'skipped'; v_reason := 'Bitim bo''yicha chegara (' || v_max || ')';
           ELSIF NOT v_imp AND EXISTS (SELECT 1 FROM public.crm_trigger_runs x WHERE x.status = 'done' AND x.result->>'phone' = cl.phone
                                       AND NOT COALESCE((x.result->>'important')::boolean, false)
-                                      AND (x.finished_at AT TIME ZONE 'Asia/Tashkent')::date = v_today) THEN
+                                      AND (x.finished_at AT TIME ZONE 'Asia/Tashkent')::date = v_today
+                AND COALESCE((x.result->>'dry_run')::boolean, false) = v_dry) THEN
             v_status := 'pending'; v_reason := 'Kunlik chegara — ertaga 09:00';
           ELSE
-            v_dry := p_dry_run AND NOT (cl.phone = ANY (COALESCE(p_test_phones, '{}')));
             v_res := jsonb_build_object('template_id', tp.id, 'text_key', v_key, 'phone', cl.phone, 'important', v_imp, 'dry_run', v_dry);
             IF v_dry THEN
               v_what := 'SMS — sinov rejimi, yuborilmadi';
             ELSE
               INSERT INTO public.sms_campaigns (kind, text, created_by, send_at, template_id, any_hour, trigger_run_id)
-              VALUES (tp.kind, tp.text, NULL, now(), tp.id, true, r.id) RETURNING id INTO v_campaign;
-              INSERT INTO public.sms_messages (campaign_id, client_id, phone, text) VALUES (v_campaign, cl.id, cl.phone, tp.text);
+              VALUES (tp.kind, tp.pattern, NULL, now(), tp.id, true, r.id) RETURNING id INTO v_campaign;
+              INSERT INTO public.sms_messages (campaign_id, client_id, phone, text) VALUES (v_campaign, cl.id, cl.phone, tp.pattern);
               PERFORM pg_notify('sms_outbox', v_campaign::text);
               v_res := v_res || jsonb_build_object('campaign_id', v_campaign);
               v_what := 'SMS yuborildi';

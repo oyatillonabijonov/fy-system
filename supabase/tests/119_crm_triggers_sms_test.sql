@@ -18,6 +18,7 @@ INSERT INTO public.sms_templates (id, title, text, status, kind, eskiz_id, hidde
   ('71190000-0000-0000-0000-000000000003', 't3',  '{ism}, sizni kutamiz', 'approved', 'reminder', 911904, false),
   ('71190000-0000-0000-0000-000000000004', 't4',  'Yashirin matn', 'approved', 'reminder', 911905, true),
   ('71190000-0000-0000-0000-000000000005', 't5',  'Qoralama', 'draft', NULL, NULL, false);
+UPDATE public.sms_templates SET pattern = replace(text, '{ism}', '%w') WHERE status = 'approved' AND id::text LIKE '7119%';
 
 GRANT USAGE ON SCHEMA public TO authenticated;
 SET ROLE authenticated;
@@ -63,6 +64,7 @@ END $$;
 -- ── Task 2: the sms action
 INSERT INTO public.sms_templates (id, title, text, status, kind, eskiz_id) VALUES
   ('71190000-0000-0000-0000-000000000006', 't6', 'Yashiriladigan matn', 'approved', 'reminder', 911906);
+UPDATE public.sms_templates SET pattern = text WHERE id = '71190000-0000-0000-0000-000000000006';
 INSERT INTO public.crm_pipelines (id, name) VALUES ('c1190000-0000-0000-0000-000000000002', 'P119b');
 INSERT INTO public.crm_stages (id, pipeline_id, name, sort_order, is_lost) VALUES
   ('d1190000-0000-0000-0000-0000000000a0', 'c1190000-0000-0000-0000-000000000001', 'A', 1, false),
@@ -208,4 +210,50 @@ BEGIN
   IF x->>'status' IS DISTINCT FROM 'done' THEN RAISE EXCEPTION 'TEST 2.8 FAILED (general text in a lost stage): %', x; END IF;
   IF has_function_privilege('authenticated', 'public.crm_trigger_execute(bigint, boolean, text[])', 'execute')
   THEN RAISE EXCEPTION 'TEST 2.9 FAILED (API roles can execute)'; END IF;
+END $$;
+
+-- ── Review fixes
+-- I-3: what goes out is Eskiz's approved pattern (a moderator may have changed the ERP text); a pattern with
+-- placeholders is not a fixed text
+INSERT INTO public.sms_templates (id, title, text, pattern, status, kind, eskiz_id) VALUES
+  ('71190000-0000-0000-0000-000000000007', 't7', 'ERP dagi nusxa', E'Eskiz tasdiqlagan\nnusxa', 'approved', 'reminder', 911907),
+  ('71190000-0000-0000-0000-000000000008', 't8', 'Belgisiz ko''rinadi', 'Salom %w, kutamiz', 'approved', 'reminder', 911908);
+INSERT INTO public.crm_stages (id, pipeline_id, name, sort_order) VALUES
+  ('d1190000-0000-0000-0000-0000000000a7', 'c1190000-0000-0000-0000-000000000002', 'S7 T7', 2),
+  ('d1190000-0000-0000-0000-0000000000a8', 'c1190000-0000-0000-0000-000000000002', 'S8 T8', 3),
+  ('d1190000-0000-0000-0000-0000000000a9', 'c1190000-0000-0000-0000-000000000002', 'S9 T1', 4);
+INSERT INTO public.crm_triggers (pipeline_id, stage_id, name, event, action, action_cfg, enabled) VALUES
+  ('c1190000-0000-0000-0000-000000000002', 'd1190000-0000-0000-0000-0000000000a7', 'T7', 'stage_enter', 'sms', '{"template_id":"71190000-0000-0000-0000-000000000007"}', true),
+  ('c1190000-0000-0000-0000-000000000002', 'd1190000-0000-0000-0000-0000000000a8', 'T8', 'stage_enter', 'sms', '{"template_id":"71190000-0000-0000-0000-000000000008"}', true),
+  ('c1190000-0000-0000-0000-000000000002', 'd1190000-0000-0000-0000-0000000000a9', 'T1', 'stage_enter', 'sms', '{"template_id":"71190000-0000-0000-0000-000000000001"}', true);
+INSERT INTO public.clients (id, full_name, phone) VALUES
+  ('0c119000-0000-0000-0000-000000000009', 'Toqqiz', '+998901112299'), ('0c119000-0000-0000-0000-000000000010', 'On', '+998901112210');
+INSERT INTO public.crm_leads (id, name, pipeline_id, stage_id, client_id) VALUES
+  ('b1190000-0000-0000-0000-000000000009', 'L9', 'c1190000-0000-0000-0000-000000000002', 'd1190000-0000-0000-0000-0000000000b0', '0c119000-0000-0000-0000-000000000009'),
+  ('b1190000-0000-0000-0000-000000000010', 'L10', 'c1190000-0000-0000-0000-000000000002', 'd1190000-0000-0000-0000-0000000000b0', '0c119000-0000-0000-0000-000000000010');
+CREATE FUNCTION pg_temp.go2(p_lead text, p_stage text, p_dry boolean) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE v bigint;
+BEGIN
+  UPDATE public.crm_leads SET stage_id = 'd1190000-0000-0000-0000-0000000000b0' WHERE id = ('b1190000-0000-0000-0000-0000000000' || p_lead)::uuid;
+  UPDATE public.crm_leads SET stage_id = ('d1190000-0000-0000-0000-0000000000' || p_stage)::uuid WHERE id = ('b1190000-0000-0000-0000-0000000000' || p_lead)::uuid;
+  SELECT max(id) INTO v FROM public.crm_trigger_runs WHERE lead_id = ('b1190000-0000-0000-0000-0000000000' || p_lead)::uuid;
+  UPDATE public.crm_trigger_runs SET status = 'running', attempts = 1, started_at = now() WHERE id = v;
+  RETURN public.crm_trigger_execute(v, p_dry, '{}');
+END $f$;
+DO $$
+DECLARE x jsonb;
+BEGIN
+  x := pg_temp.go2('09', 'a7', false);
+  IF x->>'status' IS DISTINCT FROM 'done' OR (SELECT m.text FROM public.sms_messages m WHERE m.campaign_id = (x->'result'->>'campaign_id')::uuid)
+     IS DISTINCT FROM E'Eskiz tasdiqlagan\nnusxa' THEN RAISE EXCEPTION 'TEST R.3 FAILED (Eskiz pattern sent): %', x; END IF;
+  x := pg_temp.go2('10', 'a8', false);
+  IF x->>'reason' IS DISTINCT FROM 'Shablon yaroqsiz' THEN RAISE EXCEPTION 'TEST R.3 FAILED (pattern with placeholders): %', x; END IF;
+  IF EXISTS (SELECT 1 FROM public.trigger_sms_templates('c1190000-0000-0000-0000-000000000002') WHERE id = '71190000-0000-0000-0000-000000000008')
+     OR (SELECT text FROM public.trigger_sms_templates('c1190000-0000-0000-0000-000000000002') WHERE id = '71190000-0000-0000-0000-000000000007')
+        IS DISTINCT FROM E'Eskiz tasdiqlagan\nnusxa' THEN RAISE EXCEPTION 'TEST R.3 FAILED (picker)'; END IF;
+  -- I-1: a dry run doesn't use up the real limits: the same text goes for real afterwards
+  x := pg_temp.go2('10', 'a9', true);
+  IF (x->'result'->>'dry_run')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'TEST R.1 FAILED (dry run first): %', x; END IF;
+  x := pg_temp.go2('10', 'a9', false);
+  IF x->>'status' IS DISTINCT FROM 'done' OR (x->'result'->>'campaign_id') IS NULL THEN RAISE EXCEPTION 'TEST R.1 FAILED (dry run counted as sent): %', x; END IF;
 END $$;

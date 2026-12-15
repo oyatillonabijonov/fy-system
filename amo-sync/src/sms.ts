@@ -32,7 +32,7 @@ async function login(): Promise<string> {
 /** The request may or may not have reached Eskiz (the network failed mid-call): a send must not be repeated blindly */
 export class EskizUnsure extends Error {}
 
-async function eskiz<T = { id?: string }>(path: string, form?: FormData): Promise<T> {
+export async function eskiz<T = { id?: string }>(path: string, form?: FormData): Promise<T> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const auth = `Bearer ${token ?? (await login())}`
     let res: Response
@@ -42,6 +42,8 @@ async function eskiz<T = { id?: string }>(path: string, form?: FormData): Promis
       throw new EskizUnsure(e instanceof Error ? e.message : String(e))
     }
     if (res.status === 401) { token = null; continue }
+    // a 5xx (often a proxy timeout in front of Eskiz) says nothing about whether the SMS went
+    if (res.status >= 500) throw new EskizUnsure(`Eskiz ${res.status}`)
     const j = (await res.json().catch(() => ({}))) as T & { message?: string; status?: string }
     if (!res.ok || j.status === "error") throw new Error(`Eskiz ${res.status}: ${String(j.message ?? "").slice(0, 200)}`)
     return j
