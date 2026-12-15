@@ -336,3 +336,132 @@ $$;
 
 REVOKE ALL ON FUNCTION public.copy_crm_lead(uuid, uuid, uuid, uuid, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.copy_crm_lead(uuid, uuid, uuid, uuid, text) TO authenticated;
+
+-- ═══ Execution (worker only) ═══════════════════════════════════════════════════════════════════════════════
+-- A task's deadline from a trigger's cfg. Work hours: Mon–Sat 09:00–18:00 Asia/Tashkent.
+CREATE OR REPLACE FUNCTION public.crm_task_due(p_from timestamptz, p_cfg jsonb)
+RETURNS timestamptz LANGUAGE plpgsql STABLE SET search_path = public, pg_temp AS $$
+DECLARE t timestamp := p_from AT TIME ZONE 'Asia/Tashkent'; d date; left_min numeric; avail numeric;
+BEGIN
+  CASE COALESCE(p_cfg->>'type', 'after')
+  WHEN 'next_workday' THEN
+    d := t::date + 1;
+    IF extract(dow FROM d) = 0 THEN d := d + 1; END IF;
+    RETURN (d + COALESCE(p_cfg->>'at', '11:00')::time) AT TIME ZONE 'Asia/Tashkent';
+  WHEN 'work_hours' THEN
+    left_min := COALESCE((p_cfg->>'amount')::numeric, 1) * 60;
+    LOOP
+      IF extract(dow FROM t) = 0 OR t::time >= '18:00' THEN t := (t::date + 1) + time '09:00'; CONTINUE; END IF;
+      IF t::time < '09:00' THEN t := t::date + time '09:00'; END IF;
+      avail := extract(epoch FROM (t::date + time '18:00') - t) / 60;
+      IF left_min <= avail THEN RETURN (t + make_interval(mins => left_min::int)) AT TIME ZONE 'Asia/Tashkent'; END IF;
+      left_min := left_min - avail;
+      t := (t::date + 1) + time '09:00';
+    END LOOP;
+  ELSE
+    RETURN p_from + public.crm_trigger_delay(COALESCE((p_cfg->>'amount')::int, 0), COALESCE(p_cfg->>'unit', 'min'));
+  END CASE;
+END $$;
+
+-- Hand due runs to a worker: pending ones whose time came, and running ones whose worker died (10 min lease).
+-- SKIP LOCKED: two workers never get the same run. A run tried 3 times is failed, not retried.
+CREATE OR REPLACE FUNCTION public.crm_trigger_claim(p_limit int DEFAULT 20)
+RETURNS SETOF bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  UPDATE public.crm_trigger_runs SET status = 'failed', reason = '3 urinishdan keyin', finished_at = now()
+  WHERE status = 'running' AND started_at < now() - interval '10 min' AND attempts >= 3;
+  RETURN QUERY
+  UPDATE public.crm_trigger_runs SET status = 'running', attempts = attempts + 1, started_at = now()
+  WHERE id IN (SELECT id FROM public.crm_trigger_runs
+               WHERE (status = 'pending' AND due_at <= now()) OR (status = 'running' AND started_at < now() - interval '10 min')
+               ORDER BY due_at LIMIT p_limit FOR UPDATE SKIP LOCKED)
+  RETURNING id;
+END $$;
+
+-- Re-check, then act. Called once per claimed run, in its own transaction; the run row is locked, so the
+-- action and the run's new status commit together (exactly once). An action's error fails only this run.
+CREATE OR REPLACE FUNCTION public.crm_trigger_execute(p_run bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  r public.crm_trigger_runs; t public.crm_triggers; l public.crm_leads;
+  c jsonb; v_status text := 'done'; v_reason text; v_res jsonb; v_what text;
+  v_task uuid; v_owner uuid; v_n int;
+BEGIN
+  SELECT * INTO r FROM public.crm_trigger_runs WHERE id = p_run FOR UPDATE;
+  IF NOT FOUND OR r.status <> 'running' THEN RETURN jsonb_build_object('status', 'noop'); END IF;
+  SELECT * INTO t FROM public.crm_triggers WHERE id = r.trigger_id;
+  SELECT * INTO l FROM public.crm_leads WHERE id = r.lead_id;
+  c := t.action_cfg;
+
+  IF NOT EXISTS (SELECT 1 FROM public.crm_pipelines WHERE id = t.pipeline_id AND triggers_enabled) THEN
+    v_status := 'skipped'; v_reason := 'Voronka triggerlari o''chiq';
+  ELSIF NOT t.enabled OR t.archived_at IS NOT NULL THEN
+    v_status := 'skipped'; v_reason := 'Trigger o''chiq';
+  ELSIF l.id IS NULL OR r.entry_id IS DISTINCT FROM (SELECT max(id) FROM public.crm_lead_stage_entries WHERE lead_id = l.id) THEN
+    v_status := 'skipped'; v_reason := 'Bitim bosqichdan chiqqan';
+  ELSE
+    BEGIN
+      CASE t.action
+      WHEN 'task_open' THEN
+        IF COALESCE(c->>'kind', 'call') = 'call'
+           AND EXISTS (SELECT 1 FROM public.crm_tasks WHERE lead_id = l.id AND kind = 'call' AND NOT is_done) THEN
+          v_status := 'skipped'; v_reason := 'Ochiq qo''ng''iroq vazifasi bor';
+        ELSE
+          INSERT INTO public.crm_tasks (lead_id, kind, text, due_date, assignee_id, created_by, trigger_run_id)
+          VALUES (l.id, COALESCE(c->>'kind', 'call'), COALESCE(c->>'text', ''),
+                  public.crm_task_due(now(), COALESCE(c->'due', '{}'::jsonb)),
+                  CASE WHEN COALESCE(c->>'assignee', 'owner') = 'owner' THEN l.responsible_user_id ELSE (c->>'assignee')::uuid END,
+                  NULL, r.id)
+          RETURNING id INTO v_task;
+          v_res := jsonb_build_object('task_id', v_task); v_what := 'vazifa ochildi';
+        END IF;
+      WHEN 'tasks_close' THEN
+        UPDATE public.crm_tasks SET is_done = true, result = 'Trigger yopdi'
+        WHERE lead_id = l.id AND NOT is_done AND (COALESCE(c->>'scope', 'all') = 'all' OR trigger_run_id IS NOT NULL);
+        GET DIAGNOSTICS v_n = ROW_COUNT;
+        v_res := jsonb_build_object('closed', v_n); v_what := v_n || ' ta vazifa yopildi';
+      WHEN 'stage_set' THEN
+        IF l.stage_id = (c->>'stage_id')::uuid THEN
+          v_status := 'skipped'; v_reason := 'Bitim allaqachon shu bosqichda';
+        ELSE
+          PERFORM set_config('fy.by_trigger', 'on', true);
+          UPDATE public.crm_leads SET stage_id = (c->>'stage_id')::uuid, loss_reason = COALESCE(c->>'loss_reason', loss_reason)
+          WHERE id = l.id;
+          PERFORM set_config('fy.by_trigger', 'off', true);
+          v_res := jsonb_build_object('stage_id', c->>'stage_id');
+          v_what := 'bosqich o''zgardi: ' || (SELECT name FROM public.crm_stages WHERE id = (c->>'stage_id')::uuid);
+        END IF;
+      WHEN 'owner_set' THEN
+        -- ponytail: round robin by this trigger's own history (latest done run per person); no counter table
+        SELECT u.id INTO v_owner
+        FROM unnest(ARRAY(SELECT jsonb_array_elements_text(COALESCE(c->'users', '[]'::jsonb))::uuid)) WITH ORDINALITY AS u(id, pos)
+        JOIN public.profiles p ON p.id = u.id AND p.is_active
+        LEFT JOIN LATERAL (SELECT max(x.id) AS last FROM public.crm_trigger_runs x
+                           WHERE x.trigger_id = t.id AND x.status = 'done' AND x.result->>'owner' = u.id::text) h ON true
+        ORDER BY CASE WHEN c->>'mode' = 'round_robin' THEN COALESCE(h.last, 0) ELSE 0 END, u.pos
+        LIMIT 1;
+        IF v_owner IS NULL THEN
+          v_status := 'skipped'; v_reason := 'Faol xodim yo''q';
+        ELSE
+          UPDATE public.crm_leads SET responsible_user_id = v_owner WHERE id = l.id;
+          v_res := jsonb_build_object('owner', v_owner);
+          v_what := 'mas''ul: ' || COALESCE((SELECT full_name FROM public.profiles WHERE id = v_owner), '—');
+        END IF;
+      END CASE;
+    EXCEPTION WHEN OTHERS THEN
+      v_status := 'failed'; v_reason := SQLERRM; v_res := NULL;
+    END;
+  END IF;
+
+  UPDATE public.crm_trigger_runs SET status = v_status, reason = v_reason, result = v_res, finished_at = now() WHERE id = p_run;
+  IF v_status = 'done' THEN
+    INSERT INTO public.crm_notes (lead_id, kind, text, meta, created_by)
+    VALUES (l.id, 'trigger', 'Trigger «' || t.name || '»: ' || v_what,
+            jsonb_build_object('trigger_id', t.id, 'run_id', r.id, 'action', t.action), NULL);
+  END IF;
+  RETURN jsonb_build_object('status', v_status, 'reason', v_reason, 'result', v_res);
+END $$;
+
+REVOKE ALL ON FUNCTION public.crm_task_due(timestamptz, jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.crm_trigger_claim(int) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.crm_trigger_execute(bigint) FROM PUBLIC, anon, authenticated;
