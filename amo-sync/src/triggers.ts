@@ -37,8 +37,10 @@ async function botSend(chat: string, text: string): Promise<void> {
 /** One tick: find what came due (overdue tasks, event dates — 122), then execute the due runs. A staff message goes out
  *  after its run committed, so a crash in between loses one message rather than sending it twice. */
 export async function runTriggers(sql: Sql, limit = 20, sms: SmsSettings = smsSettings(process.env), send: SendStaff = botSend): Promise<{ executed: number }> {
-  await sql`select crm_trigger_scan()`
-  const [{ n: notes }] = await sql<{ n: { chats: string[]; text: string }[] }[]>`select crm_photos_scan() as n`   // 123: "no photos link yet"
+  // a scan's error must not hold back the runs that are already due
+  await sql`select crm_trigger_scan()`.catch((e) => console.error(`[triggers] scan: ${e instanceof Error ? e.message : e}`))
+  const notes = await sql<{ n: { chats: string[]; text: string }[] }[]>`select crm_photos_scan() as n`.then((r) => r[0]?.n ?? [],   // 123: "no photos link yet"
+    (e) => { console.error(`[triggers] rasmlar: ${e instanceof Error ? e.message : e}`); return [] })
   for (const n of notes) for (const chat of n.chats) {
     await send(chat, `📷 ${esc(n.text)}`).catch((e) => console.error(`[triggers] xabar ${chat}: ${e instanceof Error ? e.message : e}`))
   }
@@ -63,7 +65,9 @@ async function notify(sql: Sql, id: string, n: StaffNote, send: SendStaff): Prom
     try { await send(chat, staffText(n)); reached++ }
     catch (e) { error = e instanceof Error ? e.message : String(e); console.error(`[triggers] xabar ${chat}: ${error}`) }
   }
-  if (!reached) await sql`update crm_trigger_runs set status = 'failed', reason = ${error.slice(0, 300)} where id = ${id}`
+  // the chat ids were only for this send: the history is readable to the whole Sotuv module
+  if (reached) await sql`update crm_trigger_runs set result = result - 'chats' where id = ${id}`
+  else await sql`update crm_trigger_runs set status = 'failed', reason = ${error.slice(0, 300)}, result = result - 'chats' where id = ${id}`
 }
 
 let running = false

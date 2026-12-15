@@ -39,6 +39,7 @@ run("an overdue task is found by the tick and its owner is messaged once", async
   expect(sent[0]![0]).toBe("777001")
   expect(sent[0]![1]).toContain(`<a href="https://app.fikryetakchilari.uz/sotuv/bitim/${L}">`)
   expect((await last())!.status).toBe("done")
+  expect((await sql!<{ has: boolean }[]>`select bool_or(result ? 'chats') as has from crm_trigger_runs where trigger_id = ${T}`)[0]!.has).toBe(false)   // no chat ids left behind
 })
 
 run("Telegram refused everyone: the run says so instead of «bajarildi»", async () => {

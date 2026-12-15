@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { PRESETS, applyPreset, canEnable, cardWhen, draftError, emptiesQueue, emptyDraft, whenLabel } from "./triggers"
+import { PRESETS, applyPreset, canEnable, cardWhen, draftError, fireAt, emptiesQueue, emptyDraft, whenLabel } from "./triggers"
 
 test("when a trigger acts, in words", () => {
   expect(whenLabel(0, "min")).toBe("darhol")
@@ -53,4 +53,15 @@ test("the all-stages column takes only payment, task and time events; participan
   // a preset for a stage event opened from that column lands in the first stage; a payment/time one stays
   expect(applyPreset(all, PRESETS.find((p) => p.name === "Bog'lana olmadik")!, "s1").stage_id).toBe("s1")
   expect(applyPreset(all, PRESETS.find((p) => p.name === "Tadbir eslatmasi")!, "s1").stage_id).toBeNull()
+})
+
+test("when a time trigger acts: from the first day back, from the LAST day on, in Tashkent days", () => {
+  const ev = { date: "2026-12-23T20:00:00Z", end_date: "2026-12-26T03:00:00Z" }   // 24 Dec 01:00 … 26 Dec in Tashkent
+  expect(fireAt({ event: "event_before", event_cfg: { days: 1, at: "11:00" } }, ev)!.toISOString()).toBe("2026-12-23T06:00:00.000Z")
+  expect(fireAt({ event: "event_after", event_cfg: { days: 4, at: "02:00" } }, ev)!.toISOString()).toBe("2026-12-29T21:00:00.000Z")
+  expect(fireAt({ event: "event_after", event_cfg: { days: 1, at: "11:00" } }, { date: ev.date, end_date: null })!.toISOString()).toBe("2026-12-25T06:00:00.000Z")
+  expect(fireAt({ event: "event_before", event_cfg: { days: 1, at: "11:00" } }, null)).toBeNull()
+  const exact = { ...emptyDraft(null), event: "at_datetime" as const, event_cfg: { at: "2026-12-20T10:00" } }
+  expect(draftError(exact, [], Date.parse("2026-12-20T05:00:01Z"))).toBe("Bu sana va soat o'tib ketgan")
+  expect(draftError(exact, [], Date.parse("2026-12-20T04:59:00Z"))).toBeNull()
 })
