@@ -227,3 +227,162 @@ BEGIN
   IF v IS NULL OR (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = v) <> 'bulk'
      OR (SELECT count(*) FROM public.crm_trigger_runs WHERE lead_id = v) <> 0 THEN RAISE EXCEPTION 'TEST 2.10 FAILED (copy queued)'; END IF;
 END $$;
+
+-- ── Task 3: due maths, claim, execute (a fresh voronka Q; P's leftovers out of the way)
+UPDATE public.crm_trigger_runs SET status = 'cancelled' WHERE status = 'pending';
+DO $$ BEGIN
+  IF public.crm_task_due('2026-12-19 17:00+05', '{"type":"next_workday","at":"11:00"}') <> '2026-12-21 11:00+05'
+  THEN RAISE EXCEPTION 'TEST 3.1 FAILED (next workday from Saturday): %', public.crm_task_due('2026-12-19 17:00+05', '{"type":"next_workday","at":"11:00"}'); END IF;
+  IF public.crm_task_due('2026-12-15 17:30+05', '{"type":"work_hours","amount":1}') <> '2026-12-16 09:30+05'
+  THEN RAISE EXCEPTION 'TEST 3.1 FAILED (work hours over the evening)'; END IF;
+  IF public.crm_task_due('2026-12-15 20:00+05', '{"type":"work_hours","amount":1}') <> '2026-12-16 10:00+05'
+  THEN RAISE EXCEPTION 'TEST 3.1 FAILED (work hours from the night)'; END IF;
+  IF public.crm_task_due('2026-12-19 17:30+05', '{"type":"work_hours","amount":1}') <> '2026-12-21 09:30+05'
+  THEN RAISE EXCEPTION 'TEST 3.1 FAILED (work hours over Sunday)'; END IF;
+  IF public.crm_task_due('2026-12-15 17:30+05', '{"type":"after","amount":2,"unit":"day"}') <> '2026-12-17 17:30+05'
+  THEN RAISE EXCEPTION 'TEST 3.1 FAILED (after 2 days)'; END IF;
+END $$;
+
+INSERT INTO public.crm_pipelines (id, name) VALUES ('c1180000-0000-0000-0000-000000000003', 'Q118');
+INSERT INTO public.crm_stages (id, pipeline_id, name, sort_order, is_lost) VALUES
+  ('d1180000-0000-0000-0000-0000000000a3', 'c1180000-0000-0000-0000-000000000003', 'QA', 0, false),
+  ('d1180000-0000-0000-0000-0000000000b3', 'c1180000-0000-0000-0000-000000000003', 'QB task', 1, false),
+  ('d1180000-0000-0000-0000-0000000000c3', 'c1180000-0000-0000-0000-000000000003', 'QC close all', 2, false),
+  ('d1180000-0000-0000-0000-0000000000d3', 'c1180000-0000-0000-0000-000000000003', 'QD close trigger', 3, false),
+  ('d1180000-0000-0000-0000-0000000000e3', 'c1180000-0000-0000-0000-000000000003', 'QE lost no reason', 4, false),
+  ('d1180000-0000-0000-0000-0000000000f3', 'c1180000-0000-0000-0000-000000000003', 'QF lost reason', 5, false),
+  ('d1180000-0000-0000-0000-000000000013', 'c1180000-0000-0000-0000-000000000003', 'QG owner', 6, false),
+  ('d1180000-0000-0000-0000-000000000023', 'c1180000-0000-0000-0000-000000000003', 'QH future', 7, false),
+  ('d1180000-0000-0000-0000-0000000000ff', 'c1180000-0000-0000-0000-000000000003', 'QLOST', 8, true);
+INSERT INTO public.crm_triggers (id, pipeline_id, stage_id, name, event, action, action_cfg, enabled, delay_amount, delay_unit) VALUES
+  ('f1180000-0000-0000-0000-000000000031', 'c1180000-0000-0000-0000-000000000003', 'd1180000-0000-0000-0000-0000000000b3', 'Qo''ng''iroq', 'stage_enter', 'task_open',
+   '{"text":"Qo''ng''iroq qiling","kind":"call","due":{"type":"after","amount":30,"unit":"min"},"assignee":"owner"}', true, 0, 'min'),
+  ('f1180000-0000-0000-0000-000000000032', 'c1180000-0000-0000-0000-000000000003', 'd1180000-0000-0000-0000-0000000000c3', 'Yop hammasi', 'stage_enter', 'tasks_close', '{"scope":"all"}', true, 0, 'min'),
+  ('f1180000-0000-0000-0000-000000000033', 'c1180000-0000-0000-0000-000000000003', 'd1180000-0000-0000-0000-0000000000d3', 'Yop trigger', 'stage_enter', 'tasks_close', '{"scope":"trigger"}', true, 0, 'min'),
+  ('f1180000-0000-0000-0000-000000000034', 'c1180000-0000-0000-0000-000000000003', 'd1180000-0000-0000-0000-0000000000e3', 'Yutqaz', 'stage_enter', 'stage_set', '{"stage_id":"d1180000-0000-0000-0000-0000000000ff"}', true, 0, 'min'),
+  ('f1180000-0000-0000-0000-000000000035', 'c1180000-0000-0000-0000-000000000003', 'd1180000-0000-0000-0000-0000000000f3', 'Yutqaz sabab', 'stage_enter', 'stage_set',
+   '{"stage_id":"d1180000-0000-0000-0000-0000000000ff","loss_reason":"Javob bermadi"}', true, 0, 'min'),
+  ('f1180000-0000-0000-0000-000000000036', 'c1180000-0000-0000-0000-000000000003', 'd1180000-0000-0000-0000-000000000013', 'Navbat', 'stage_enter', 'owner_set',
+   '{"mode":"round_robin","users":["a1180000-0000-0000-0000-000000000002","a1180000-0000-0000-0000-000000000004","a1180000-0000-0000-0000-000000000003"]}', true, 0, 'min'),
+  ('f1180000-0000-0000-0000-000000000037', 'c1180000-0000-0000-0000-000000000003', 'd1180000-0000-0000-0000-000000000023', 'Ertaga', 'stage_enter', 'task_open', '{"text":"x"}', true, 1, 'day'),
+  ('f1180000-0000-0000-0000-000000000038', 'c1180000-0000-0000-0000-000000000003', 'd1180000-0000-0000-0000-0000000000ff', 'Qaytar', 'stage_enter', 'stage_set', '{"stage_id":"d1180000-0000-0000-0000-0000000000a3"}', true, 0, 'min'),
+  ('f1180000-0000-0000-0000-000000000039', 'c1180000-0000-0000-0000-000000000003', 'd1180000-0000-0000-0000-0000000000ff', 'Yopilganda', 'stage_enter', 'task_open', '{"text":"Keyin qo''ng''iroq","kind":"other"}', true, 0, 'min');
+INSERT INTO public.crm_leads (id, name, pipeline_id, stage_id, responsible_user_id)
+SELECT ('b1180000-0000-0000-0000-0000000001' || lpad(i::text, 2, '0'))::uuid, 'Q' || i, 'c1180000-0000-0000-0000-000000000003',
+       'd1180000-0000-0000-0000-0000000000a3', 'a1180000-0000-0000-0000-000000000002'
+FROM generate_series(1, 12) i;
+
+-- run a run the way the worker does (claimed → executed), without the claim's ordering
+CREATE FUNCTION pg_temp.exec(p_run bigint) RETURNS jsonb LANGUAGE plpgsql AS $f$
+BEGIN
+  UPDATE public.crm_trigger_runs SET status = 'running', attempts = attempts + 1, started_at = now() WHERE id = p_run;
+  RETURN public.crm_trigger_execute(p_run);
+END $f$;
+CREATE FUNCTION pg_temp.run_of(p_trigger text, p_lead text) RETURNS bigint LANGUAGE sql AS $f$
+  SELECT max(id) FROM public.crm_trigger_runs WHERE trigger_id = ('f1180000-0000-0000-0000-0000000000' || p_trigger)::uuid
+    AND lead_id = ('b1180000-0000-0000-0000-0000000001' || p_lead)::uuid $f$;
+CREATE FUNCTION pg_temp.move(p_lead text, p_stage text) RETURNS void LANGUAGE sql AS $f$
+  UPDATE public.crm_leads SET stage_id = ('d1180000-0000-0000-0000-0000000000' || p_stage)::uuid
+  WHERE id = ('b1180000-0000-0000-0000-0000000001' || p_lead)::uuid $f$;
+
+-- claim: only due pending runs, once
+SELECT pg_temp.move('01', 'b3'), pg_temp.move('02', '23');
+DO $$
+DECLARE ids bigint[];
+BEGIN
+  SELECT array_agg(c) INTO ids FROM public.crm_trigger_claim(20) c;
+  IF ids IS DISTINCT FROM ARRAY[pg_temp.run_of('31', '01')] THEN RAISE EXCEPTION 'TEST 3.2 FAILED (claim): %', ids; END IF;
+  IF (SELECT status || attempts FROM public.crm_trigger_runs WHERE id = ids[1]) <> 'running1' THEN RAISE EXCEPTION 'TEST 3.2 FAILED (marked)'; END IF;
+  IF EXISTS (SELECT 1 FROM public.crm_trigger_claim(20)) THEN RAISE EXCEPTION 'TEST 3.2 FAILED (claimed twice)'; END IF;
+  -- task_open: owner, due, mark, feed
+  IF public.crm_trigger_execute(ids[1])->>'status' <> 'done' THEN RAISE EXCEPTION 'TEST 3.4 FAILED (task_open status)'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.crm_tasks WHERE lead_id = 'b1180000-0000-0000-0000-000000000101' AND trigger_run_id = ids[1]
+                 AND assignee_id = 'a1180000-0000-0000-0000-000000000002' AND kind = 'call' AND text = 'Qo''ng''iroq qiling'
+                 AND due_date = now() + interval '30 min' AND NOT is_done) THEN RAISE EXCEPTION 'TEST 3.4 FAILED (task)'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.crm_notes WHERE lead_id = 'b1180000-0000-0000-0000-000000000101' AND kind = 'trigger'
+                 AND text = 'Trigger «Qo''ng''iroq»: vazifa ochildi' AND meta->>'run_id' = ids[1]::text) THEN RAISE EXCEPTION 'TEST 3.4 FAILED (feed)'; END IF;
+  IF public.crm_trigger_execute(ids[1])->>'status' <> 'noop' THEN RAISE EXCEPTION 'TEST 3.2 FAILED (executed twice)'; END IF;
+END $$;
+
+-- an open call task already there: no second one
+INSERT INTO public.crm_tasks (lead_id, kind, text, due_date) VALUES ('b1180000-0000-0000-0000-000000000103', 'call', 'qo''lda', now());
+SELECT pg_temp.move('03', 'b3');
+DO $$
+DECLARE x jsonb;
+BEGIN
+  x := pg_temp.exec(pg_temp.run_of('31', '03'));   -- a separate statement: a query's subselects see its start snapshot
+  IF x->>'status' <> 'skipped' OR x->>'reason' <> 'Ochiq qo''ng''iroq vazifasi bor'
+     OR (SELECT count(*) FROM public.crm_tasks WHERE lead_id = 'b1180000-0000-0000-0000-000000000103') <> 1
+  THEN RAISE EXCEPTION 'TEST 3.4 FAILED (duplicate call task): %', x; END IF;
+END $$;
+
+-- left and came back: the old run no longer fires, the new one does
+SELECT pg_temp.move('04', 'b3');
+CREATE TEMP TABLE old_run AS SELECT pg_temp.run_of('31', '04') AS id;
+SELECT pg_temp.move('04', 'a3');
+SELECT pg_temp.move('04', 'b3');
+DO $$
+DECLARE o bigint := (SELECT id FROM old_run); x jsonb;
+BEGIN
+  IF (SELECT status FROM public.crm_trigger_runs WHERE id = o) <> 'cancelled' THEN RAISE EXCEPTION 'TEST 3.3 FAILED (old run not cancelled)'; END IF;
+  x := pg_temp.exec(o);
+  IF x->>'status' <> 'skipped' OR x->>'reason' <> 'Bitim bosqichdan chiqqan' THEN RAISE EXCEPTION 'TEST 3.3 FAILED (stale run executed): %', x; END IF;
+  IF pg_temp.exec(pg_temp.run_of('31', '04'))->>'status' <> 'done' THEN RAISE EXCEPTION 'TEST 3.3 FAILED (new run)'; END IF;
+END $$;
+
+-- tasks_close: all vs only the triggers' own
+SELECT pg_temp.move('05', 'c3'), pg_temp.move('06', 'd3');
+INSERT INTO public.crm_tasks (lead_id, kind, text, due_date, trigger_run_id) VALUES
+  ('b1180000-0000-0000-0000-000000000105', 'call', 'tr', now(), pg_temp.run_of('32', '05')), ('b1180000-0000-0000-0000-000000000105', 'call', 'man', now(), NULL),
+  ('b1180000-0000-0000-0000-000000000106', 'call', 'tr', now(), pg_temp.run_of('33', '06')), ('b1180000-0000-0000-0000-000000000106', 'call', 'man', now(), NULL);
+DO $$
+DECLARE x jsonb;
+BEGIN
+  x := pg_temp.exec(pg_temp.run_of('32', '05'));
+  IF (x->'result'->>'closed')::int <> 2 OR EXISTS (SELECT 1 FROM public.crm_tasks WHERE lead_id = 'b1180000-0000-0000-0000-000000000105' AND NOT is_done)
+  THEN RAISE EXCEPTION 'TEST 3.5 FAILED (close all)'; END IF;
+  PERFORM pg_temp.exec(pg_temp.run_of('33', '06'));
+  IF (SELECT string_agg(text, ',' ORDER BY text) FROM public.crm_tasks WHERE lead_id = 'b1180000-0000-0000-0000-000000000106' AND NOT is_done) <> 'man'
+  THEN RAISE EXCEPTION 'TEST 3.5 FAILED (close trigger only)'; END IF;
+END $$;
+
+-- stage_set: lost without a reason fails and changes nothing; with a reason it moves, and the lost stage's
+-- stage_set trigger does not answer (no loop) while its task_open does
+SELECT pg_temp.move('07', 'e3'), pg_temp.move('08', 'f3');
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := pg_temp.exec(pg_temp.run_of('34', '07'));
+  IF r->>'status' <> 'failed' OR r->>'reason' NOT LIKE '%Yutqazish sababini tanlang%' THEN RAISE EXCEPTION 'TEST 3.6 FAILED (no reason): %', r; END IF;
+  IF (SELECT stage_id FROM public.crm_leads WHERE id = 'b1180000-0000-0000-0000-000000000107') <> 'd1180000-0000-0000-0000-0000000000e3'
+  THEN RAISE EXCEPTION 'TEST 3.6 FAILED (moved without a reason)'; END IF;
+  IF pg_temp.exec(pg_temp.run_of('35', '08'))->>'status' <> 'done' THEN RAISE EXCEPTION 'TEST 3.6 FAILED (with a reason)'; END IF;
+  IF (SELECT stage_id::text || loss_reason FROM public.crm_leads WHERE id = 'b1180000-0000-0000-0000-000000000108') <> 'd1180000-0000-0000-0000-0000000000ffJavob bermadi'
+  THEN RAISE EXCEPTION 'TEST 3.6 FAILED (not moved)'; END IF;
+  IF (SELECT via FROM public.crm_lead_stage_entries WHERE lead_id = 'b1180000-0000-0000-0000-000000000108' ORDER BY id DESC LIMIT 1) <> 'trigger'
+     OR pg_temp.run_of('38', '08') IS NOT NULL OR pg_temp.run_of('39', '08') IS NULL THEN RAISE EXCEPTION 'TEST 3.6 FAILED (loop guard)'; END IF;
+  IF current_setting('fy.by_trigger', true) = 'on' THEN RAISE EXCEPTION 'TEST 3.6 FAILED (flag left on)'; END IF;
+END $$;
+
+-- a trigger switched off between claim and execution
+SELECT pg_temp.move('09', 'b3');
+UPDATE public.crm_trigger_runs SET status = 'running', attempts = 1, started_at = now() WHERE id = pg_temp.run_of('31', '09');
+UPDATE public.crm_triggers SET enabled = false WHERE id = 'f1180000-0000-0000-0000-000000000031';
+DO $$ BEGIN
+  IF public.crm_trigger_execute(pg_temp.run_of('31', '09'))->>'reason' <> 'Trigger o''chiq' THEN RAISE EXCEPTION 'TEST 3.7 FAILED (switched off)'; END IF;
+END $$;
+
+-- owner round robin, the inactive one skipped (each step its own transaction)
+SELECT pg_temp.move('10', '13'), pg_temp.move('11', '13'), pg_temp.move('12', '13');
+SELECT pg_temp.exec(pg_temp.run_of('36', '10'));
+SELECT pg_temp.exec(pg_temp.run_of('36', '11'));
+SELECT pg_temp.exec(pg_temp.run_of('36', '12'));
+DO $$ BEGIN
+  IF (SELECT string_agg(right(responsible_user_id::text, 1), '' ORDER BY name) FROM public.crm_leads
+      WHERE id IN ('b1180000-0000-0000-0000-000000000110', 'b1180000-0000-0000-0000-000000000111', 'b1180000-0000-0000-0000-000000000112')) <> '232'
+  THEN RAISE EXCEPTION 'TEST 3.8 FAILED (round robin): %', (SELECT string_agg(right(responsible_user_id::text, 1), '' ORDER BY name) FROM public.crm_leads
+      WHERE id IN ('b1180000-0000-0000-0000-000000000110', 'b1180000-0000-0000-0000-000000000111', 'b1180000-0000-0000-0000-000000000112')); END IF;
+  IF has_function_privilege('authenticated', 'public.crm_trigger_execute(bigint)', 'execute')
+     OR has_function_privilege('authenticated', 'public.crm_trigger_claim(int)', 'execute') THEN RAISE EXCEPTION 'TEST 3.9 FAILED (API roles can run the worker functions)'; END IF;
+  RAISE NOTICE '118: OK';
+END $$;
