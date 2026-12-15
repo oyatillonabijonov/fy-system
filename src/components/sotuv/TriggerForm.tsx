@@ -13,7 +13,7 @@ import { smsParts } from "@/lib/sms"
 import { LOSS_REASONS } from "@/lib/lossReason"
 import { confirmAction } from "@/lib/confirm"
 import { errorDetail, toast } from "@/lib/toast"
-import { ACTIONS, EVENTS, PRESETS, UNITS, actionOf, applyPreset, canEnable, draftError, emptiesQueue, type ActionCfg, type DelayUnit, type TaskDue, type TriggerDraft } from "@/lib/triggers"
+import { ACTIONS, EVENTS, PRESETS, UNITS, actionOf, applyPreset, canEnable, defaultEventCfg, draftError, emptiesQueue, eventOf, type ActionCfg, type DelayUnit, type EventCfg, type TaskDue, type TriggerDraft } from "@/lib/triggers"
 
 const choice = (on: boolean) =>
   `h-control-md max-sm:h-12 px-4 rounded-full text-base font-medium whitespace-nowrap transition-colors ${on ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`
@@ -33,8 +33,9 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
   const set = (p: Partial<TriggerDraft>) => { setD((x) => ({ ...x, ...p })); setError(null) }
   const cfg = (p: Partial<ActionCfg>) => set({ action_cfg: { ...d.action_cfg, ...p } })
   const isNew = !d.id
+  const ev = eventOf(d.event)
   // why "Hozirgi bitimlarga ham" can't be ticked (null = it can)
-  const noApply = !pipeline.triggers_enabled ? "Voronkaning umumiy tugmasi o'chiq" : d.event === "stage_create" ? "Bu voqea faqat yangi yaratiladigan bitimlarga tegishli"
+  const noApply = !pipeline.triggers_enabled ? "Voronkaning umumiy tugmasi o'chiq" : !d.event.startsWith("stage_enter") ? "Bu voqea faqat bundan keyin sodir bo'lganda ishlaydi"
     : !canEnable(d) ? "Avval SMS matnini tanlang" : null
   const canApply = !noApply
   const five = !custom && d.delay_amount === 5 && d.delay_unit === "min"
@@ -96,7 +97,7 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
           <span className={LABEL}>Tayyor shablon (ixtiyoriy — faqat maydonlarni to'ldiradi)</span>
           <div className="flex flex-wrap gap-1.5">
             {PRESETS.map((x) => (
-              <button key={x.name} type="button" onClick={() => { set(applyPreset(d, x)); setCustom(x.delay_amount > 0 && x.delay_amount !== 5) }}
+              <button key={x.name} type="button" onClick={() => { set(applyPreset(d, x, stages[0]?.id)); setCustom(x.delay_amount > 0 && x.delay_amount !== 5) }}
                 className={`h-8 px-3 rounded-full text-sm font-medium transition-colors ${d.name === x.name ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`}>{x.name}</button>
             ))}
           </div>
@@ -105,16 +106,26 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
       <div className="grid gap-5 sm:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] sm:gap-6">
         <div className="flex flex-col gap-4">
           <Field label="Bosqich">
-            <select aria-label="Bosqich" value={d.stage_id} onChange={(e) => set({ stage_id: e.target.value })} className={INPUT}>
+            <select aria-label="Bosqich" value={d.stage_id ?? ""} onChange={(e) => set({ stage_id: e.target.value || null })} className={INPUT}>
               {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              <option value="">Hamma ochiq bosqichlar</option>
             </select>
           </Field>
           <Field label="Voqea">
-            <select aria-label="Voqea" value={d.event} onChange={(e) => set({ event: e.target.value as TriggerDraft["event"] })} className={INPUT}>
-              {EVENTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+            <select aria-label="Voqea" value={d.event} onChange={(e) => {
+              const event = e.target.value as TriggerDraft["event"]
+              // a time event has its own clock: no delay; leaving one drops its settings
+              set({ event, event_cfg: defaultEventCfg(event), ...(eventOf(event).time ? { delay_amount: 0, delay_unit: "min" as const } : {}) })
+              if (eventOf(event).time) setCustom(false)
+            }} className={INPUT}>
+              {[...new Set(EVENTS.map((x) => x.group))].map((g) => (
+                <optgroup key={g} label={g}>
+                  {EVENTS.filter((x) => x.group === g).map((x) => <option key={x.id} value={x.id} disabled={!d.stage_id && !x.all}>{x.label}</option>)}
+                </optgroup>
+              ))}
             </select>
           </Field>
-          <Field label="Qachon bajarilsin">
+          {ev.time ? <TimeCfg event={d.event} cfg={d.event_cfg} linked={!!pipeline.event_id} onChange={(p) => set({ event_cfg: { ...d.event_cfg, ...p } })} /> : <Field label="Qachon bajarilsin">
             <div className="flex flex-wrap gap-1.5">
               <button type="button" onClick={() => { setCustom(false); set({ delay_amount: 0, delay_unit: "min" }) }} className={choice(!custom && d.delay_amount === 0)}>Darhol</button>
               <button type="button" onClick={() => { setCustom(false); set({ delay_amount: 5, delay_unit: "min" }) }} className={choice(five)}>5 daqiqa</button>
@@ -129,8 +140,8 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
                 <span className="text-base text-ink-muted">keyin</span>
               </div>
             )}
-            <span className="text-sm text-ink-muted">Vaqti kelganda bitim hali shu bosqichda bo'lsagina bajariladi</span>
-          </Field>
+            <span className="text-sm text-ink-muted">{d.stage_id ? "Vaqti kelganda bitim hali shu bosqichda bo'lsagina bajariladi" : "Vaqti kelganda bitim hali ochiq bo'lsagina bajariladi"}</span>
+          </Field>}
           <Field label="Nomi">
             <input aria-label="Nomi" value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={actionOf(d.action).verb} className={INPUT} />
           </Field>
@@ -149,7 +160,8 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
               <button type="button" onClick={() => cfg({ scope: "trigger" })} className={choice(d.action_cfg.scope === "trigger")}>Faqat trigger ochganlari</button>
             </div>
           )}
-          {d.action === "stage_set" && <StageCfg stages={stages} from={d.stage_id} cfg={d.action_cfg} onChange={cfg} />}
+          {d.action === "stage_set" && <StageCfg stages={stages} from={d.stage_id ?? ""} cfg={d.action_cfg} onChange={cfg} />}
+          {d.action === "notify_staff" && <NotifyCfg cfg={d.action_cfg} onChange={cfg} />}
           {d.action === "owner_set" && <OwnerCfg cfg={d.action_cfg} onChange={cfg} />}
           <label className="flex items-start gap-2.5 text-base text-ink cursor-pointer pt-1">
             <input type="checkbox" checked={existing && canApply} disabled={!canApply} onChange={(e) => setExisting(e.target.checked)} className="mt-1 size-4 accent-[var(--ds-color-accent)]" />
@@ -164,7 +176,69 @@ export function TriggerForm({ pipeline, stages, draft, onClose }: { pipeline: Pi
 
 const defaults = (a: TriggerDraft["action"]): ActionCfg =>
   a === "task_open" ? { text: "", kind: "call", due: { type: "after", amount: 0, unit: "min" }, assignee: "owner" }
-    : a === "tasks_close" ? { scope: "all" } : a === "owner_set" ? { mode: "round_robin", users: [] } : {}
+    : a === "tasks_close" ? { scope: "all" } : a === "notify_staff" ? { to: "owner", text: "" } : a === "owner_set" ? { mode: "round_robin", users: [] } : {}
+
+/** The clock of a time event: N days before / after the event at a time, or an exact moment; before/after can go to the
+ *  event's paying participants instead of the voronka's bitimlar (SMS only) */
+function TimeCfg({ event, cfg, linked, onChange }: { event: TriggerDraft["event"]; cfg: EventCfg; linked: boolean; onChange: (p: Partial<EventCfg>) => void }) {
+  if (event === "at_datetime") {
+    return (
+      <Field label="Sana va soat">
+        <input type="datetime-local" aria-label="Sana va soat" value={cfg.at ?? ""} onChange={(e) => onChange({ at: e.target.value.slice(0, 16) })} className={INPUT} />
+        <span className="text-sm text-ink-muted">Shu paytda bosqichda turgan bitimlarga bir marta ishlaydi</span>
+      </Field>
+    )
+  }
+  const before = event === "event_before"
+  return (
+    <>
+      <Field label="Qachon">
+        <div className="flex flex-wrap items-center gap-2">
+          <Amount min={0} value={cfg.days ?? 1} onChange={(n) => onChange({ days: n })} suffix={before ? "kun oldin," : "kun keyin,"} />
+          <span className="w-32 shrink-0"><input type="time" aria-label="Soati" value={cfg.at ?? "11:00"} onChange={(e) => { if (e.target.value) onChange({ at: e.target.value }) }} className={INPUT} /></span>
+        </div>
+        <span className="text-sm text-ink-muted">{!linked ? "Voronka tadbirga bog'lanmagan: bog'lanmaguncha bu trigger ishlamaydi" : before ? "Tadbirning birinchi kunidan hisoblanadi" : "Tadbirning oxirgi kunidan hisoblanadi"}</span>
+      </Field>
+      <Field label="Kimga">
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" aria-pressed={cfg.audience !== "participants"} onClick={() => onChange({ audience: "leads" })} className={choice(cfg.audience !== "participants")}>Bitimlar</button>
+          <button type="button" aria-pressed={cfg.audience === "participants"} onClick={() => onChange({ audience: "participants" })} className={choice(cfg.audience === "participants")}>To'lagan ishtirokchilar</button>
+        </div>
+        {cfg.audience === "participants" && <span className="text-sm text-ink-muted">Tadbir ro'yxatidagi to'lov qilganlar, voronkada bitimi bo'lmasa ham. Bitta raqamga bitta SMS</span>}
+      </Field>
+    </>
+  )
+}
+
+function NotifyCfg({ cfg, onChange }: CfgProps) {
+  const { data: users = [] } = useUsers()
+  const owner = (cfg.to ?? "owner") === "owner"
+  const sel = cfg.users ?? []
+  return (
+    <>
+      <Field label="Kimga">
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" aria-pressed={owner} onClick={() => onChange({ to: "owner" })} className={choice(owner)}>Bitim mas'uli</button>
+          <button type="button" aria-pressed={!owner} onClick={() => onChange({ to: "users" })} className={choice(!owner)}>Tanlangan xodimlar</button>
+        </div>
+        {!owner && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {users.filter((u) => u.is_active).map((u) => {
+              const on = sel.includes(u.id)
+              return <button key={u.id} type="button" aria-pressed={on} onClick={() => onChange({ users: on ? sel.filter((x) => x !== u.id) : [...sel, u.id] })}
+                className={`h-9 max-sm:h-11 px-3 rounded-full text-sm font-medium transition-colors ${on ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`}>{u.full_name}</button>
+            })}
+          </div>
+        )}
+        <span className="text-sm text-ink-muted">Telegram bot orqali boradi: xodim botda Start bosgan bo'lishi kerak</span>
+      </Field>
+      <Field label="Xabar">
+        <input aria-label="Xabar matni" value={cfg.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} placeholder="Masalan: to'lov tushdi" className={INPUT} />
+        <span className="text-sm text-ink-muted">Mijoz ismi, bosqichi va bitim havolasi o'zi qo'shiladi</span>
+      </Field>
+    </>
+  )
+}
 
 type CfgProps = { cfg: ActionCfg; onChange: (p: Partial<ActionCfg>) => void }
 
@@ -194,7 +268,7 @@ function TaskCfg({ cfg, onChange }: CfgProps) {
           <option value="after">Ma'lum vaqtdan keyin</option>
         </select>
         {due.type === "work_hours" && <Amount value={due.amount ?? 1} onChange={(n) => setDue({ amount: n })} suffix="ish soati" />}
-        {due.type === "next_workday" && <input type="time" value={due.at ?? "11:00"} onChange={(e) => setDue({ at: e.target.value || "11:00" })} aria-label="Soati" className={`${INPUT} w-32`} />}
+        {due.type === "next_workday" && <input type="time" value={due.at ?? "11:00"} onChange={(e) => setDue({ at: e.target.value || "11:00" })} aria-label="Soati" className={INPUT} />}
         {due.type === "after" && !now && (
           <div className="flex items-center gap-2">
             <Amount value={due.amount ?? 1} onChange={(n) => setDue({ amount: n })} />
@@ -214,14 +288,14 @@ function TaskCfg({ cfg, onChange }: CfgProps) {
   )
 }
 
-/** 1–999. May be empty while typing (so "1" can become "2", not "12"); leaving it empty puts the last number back */
-function Amount({ value, onChange, suffix }: { value: number; onChange: (n: number) => void; suffix?: string }) {
+/** min–999. May be empty while typing (so "1" can become "2", not "12"); leaving it empty puts the last number back */
+function Amount({ value, onChange, suffix, min = 1 }: { value: number; onChange: (n: number) => void; suffix?: string; min?: number }) {
   const [text, setText] = useState<string | null>(null)
   return (
     <span className="flex items-center gap-2">
-      <input inputMode="numeric" value={text ?? String(value)} aria-label="Soni" onFocus={(e) => e.target.select()} onBlur={() => setText(null)}
-        onChange={(e) => { const v = e.target.value.replace(/\D/g, "").slice(0, 3); setText(v); if (Number(v) > 0) onChange(Number(v)) }} className={`${INPUT} w-20`} />
-      {suffix && <span className="text-base text-ink-muted">{suffix}</span>}
+      <span className="w-20 shrink-0"><input inputMode="numeric" value={text ?? String(value)} aria-label="Soni" onFocus={(e) => e.target.select()} onBlur={() => setText(null)}
+        onChange={(e) => { const v = e.target.value.replace(/\D/g, "").slice(0, 3); setText(v); if (v !== "" && Number(v) >= min) onChange(Number(v)) }} className={INPUT} /></span>
+      {suffix && <span className="text-base text-ink-muted whitespace-nowrap">{suffix}</span>}
     </span>
   )
 }

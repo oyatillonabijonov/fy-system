@@ -16,19 +16,50 @@ export function smsSettings(env: Record<string, string | undefined>): SmsSetting
   return { dryRun, testPhones }
 }
 
-export async function runTriggers(sql: Sql, limit = 20, sms: SmsSettings = smsSettings(process.env)): Promise<{ executed: number }> {
+export interface StaffNote { chats?: string[]; text: string; lead: string; stage: string; pipeline: string; lead_id: string }
+type Outcome = { status: string; result: Partial<StaffNote> | null }
+type SendStaff = (chat: string, text: string) => Promise<void>
+
+const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+export const staffText = (n: StaffNote) =>
+  `⚡ <b>${esc(n.text)}</b>\n\n👤 ${esc(n.lead)}\n${esc(n.pipeline)} · ${esc(n.stage)}\n\n<a href="https://app.fikryetakchilari.uz/sotuv/bitim/${n.lead_id}">Bitimni ochish</a>`
+
+async function botSend(chat: string, text: string): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN
+  if (!token) throw new Error("Telegram bot o'chiq")
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify({ chat_id: chat, text, parse_mode: "HTML", disable_web_page_preview: true }),
+  })
+  if (!res.ok) throw new Error(`Telegram ${res.status}: ${(await res.text()).slice(0, 200)}`)
+}
+
+/** One tick: find what came due (overdue tasks, event dates — 122), then execute the due runs. A staff message goes out
+ *  after its run committed, so a crash in between loses one message rather than sending it twice. */
+export async function runTriggers(sql: Sql, limit = 20, sms: SmsSettings = smsSettings(process.env), send: SendStaff = botSend): Promise<{ executed: number }> {
+  await sql`select crm_trigger_scan()`
   const ids = await sql<{ id: string }[]>`select crm_trigger_claim as id from crm_trigger_claim(${limit})`
   let executed = 0
   for (const { id } of ids) {
     try {
-      await sql`select crm_trigger_execute(${id}, ${sms.dryRun}, ${sms.testPhones}::text[])`
+      const [{ r }] = await sql<{ r: Outcome }[]>`select crm_trigger_execute(${id}, ${sms.dryRun}, ${sms.testPhones}::text[]) as r`
       executed++
+      if (r.status === "done" && r.result?.chats?.length) await notify(sql, id, r.result as StaffNote, send)
     } catch (e) {
       // the run stays 'running'; the claim hands it out again after its 10-minute lease (3 tries)
       console.error(`[triggers] run ${id}: ${e instanceof Error ? e.message : e}`)
     }
   }
   return { executed }
+}
+
+async function notify(sql: Sql, id: string, n: StaffNote, send: SendStaff): Promise<void> {
+  let reached = 0, error = ""
+  for (const chat of n.chats ?? []) {
+    try { await send(chat, staffText(n)); reached++ }
+    catch (e) { error = e instanceof Error ? e.message : String(e); console.error(`[triggers] xabar ${chat}: ${error}`) }
+  }
+  if (!reached) await sql`update crm_trigger_runs set status = 'failed', reason = ${error.slice(0, 300)} where id = ${id}`
 }
 
 let running = false

@@ -150,3 +150,40 @@ DO $$ DECLARE ok boolean := false; BEGIN
   IF NOT ok THEN RAISE EXCEPTION 'TEST 9 FAILED (a stage that does not ask)'; END IF;
 END $$;
 RESET ROLE;
+
+-- ── Review fixes
+-- I-1: a bitim created in the stage already got its "o'tganda yoki yaratilganda" trigger: the first answer doesn't repeat it
+INSERT INTO public.crm_triggers (id, pipeline_id, stage_id, name, event, action, action_cfg, enabled) VALUES
+  ('f1210000-0000-0000-0000-000000000011', 'c1210000-0000-0000-0000-000000000001', 'd1210000-0000-0000-0000-00000000000b', 'Ikkalasida', 'stage_enter_or_create', 'task_open', '{"text":"uchrashuv","kind":"meeting"}', true);
+INSERT INTO public.crm_leads (id, name, pipeline_id, stage_id) VALUES ('b1210000-0000-0000-0000-000000000008', 'L8', 'c1210000-0000-0000-0000-000000000001', 'd1210000-0000-0000-0000-00000000000b');
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', 'a1210000-0000-0000-0000-000000000001', false);
+SELECT public.record_call_result(pg_temp.lead(8), 'no_answer');
+DO $$ BEGIN
+  IF (SELECT count(*) FROM public.crm_trigger_runs WHERE lead_id = pg_temp.lead(8) AND trigger_id = 'f1210000-0000-0000-0000-000000000011') <> 1 THEN RAISE EXCEPTION 'TEST R.1 FAILED (queued twice for one entry)'; END IF;
+  IF (SELECT count(*) FROM public.crm_trigger_runs WHERE lead_id = pg_temp.lead(8) AND trigger_id = 'f1210000-0000-0000-0000-000000000001') <> 1 THEN RAISE EXCEPTION 'TEST R.1 FAILED (the enter trigger must still start)'; END IF;
+END $$;
+-- I-3: applying later counts the delay from the first unanswered call, not from entering the stage
+RESET ROLE;
+UPDATE public.crm_lead_stage_entries SET entered_at = now() - interval '3 days' WHERE lead_id = pg_temp.lead(8);
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', 'a1210000-0000-0000-0000-000000000001', false);
+INSERT INTO public.crm_triggers (id, pipeline_id, stage_id, name, event, action, action_cfg, enabled, delay_amount, delay_unit) VALUES
+  ('f1210000-0000-0000-0000-000000000012', 'c1210000-0000-0000-0000-000000000001', 'd1210000-0000-0000-0000-00000000000b', '2 kun', 'stage_enter', 'task_open', '{"text":"z","kind":"other"}', true, 2, 'day');
+SELECT public.crm_trigger_apply_existing('f1210000-0000-0000-0000-000000000012', true);
+DO $$ DECLARE v timestamptz; BEGIN
+  SELECT due_at INTO v FROM public.crm_trigger_runs WHERE lead_id = pg_temp.lead(8) AND trigger_id = 'f1210000-0000-0000-0000-000000000012';
+  IF v IS NULL OR v < now() + interval '1 day 23 hours' THEN RAISE EXCEPTION 'TEST R.3 FAILED (due from the entry, not the answer): %', v; END IF;
+END $$;
+RESET ROLE;
+-- I-2: renaming a stage to "Qayta aloqa" in a new voronka turns the question on once; switched off by hand it stays off
+UPDATE public.crm_stages SET name = 'qayta aloqa' WHERE id = 'd1210000-0000-0000-0000-00000000000a';
+DO $$ BEGIN IF NOT (SELECT ask_call_result FROM public.crm_stages WHERE id = 'd1210000-0000-0000-0000-00000000000a') THEN RAISE EXCEPTION 'TEST R.2 FAILED (renamed)'; END IF; END $$;
+UPDATE public.crm_stages SET ask_call_result = false WHERE id = 'd1210000-0000-0000-0000-00000000000a';
+UPDATE public.crm_stages SET name = 'Qayta aloqa', color = '#fff' WHERE id = 'd1210000-0000-0000-0000-00000000000a';
+UPDATE public.crm_stages SET name = 'Qayta  aloqa2' WHERE id = 'd1210000-0000-0000-0000-0000000000b2';
+UPDATE public.crm_stages SET name = 'Qayta aloqa' WHERE id = 'd1210000-0000-0000-0000-0000000000b2';
+DO $$ BEGIN
+  IF (SELECT ask_call_result FROM public.crm_stages WHERE id = 'd1210000-0000-0000-0000-00000000000a') THEN RAISE EXCEPTION 'TEST R.2 FAILED (switched off by hand came back)'; END IF;
+  IF (SELECT ask_call_result FROM public.crm_stages WHERE id = 'd1210000-0000-0000-0000-0000000000b2') THEN RAISE EXCEPTION 'TEST R.2 FAILED (legacy voronka)'; END IF;
+END $$;

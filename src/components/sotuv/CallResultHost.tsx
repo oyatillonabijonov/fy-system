@@ -55,9 +55,9 @@ function Dialog({ title }: { title: string }) {
           <>
             <div className={`${sheet.body} px-5 pb-4 flex flex-col gap-4`}>
               <div className="flex flex-wrap gap-2">
-                {quickTimes().map((q) => {
+                {quickTimes().map((q, i) => {
                   const on = q.date === date && q.time === time
-                  return <button key={q.label} type="button" aria-pressed={on} onClick={() => { setDate(q.date); setTime(q.time) }}
+                  return <button key={q.label} type="button" autoFocus={i === 0} aria-pressed={on} onClick={() => { setDate(q.date); setTime(q.time) }}
                     className={`h-control-md max-sm:h-12 px-4 rounded-full text-base font-medium transition-colors ${on ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`}>{q.label}</button>
                 })}
               </div>

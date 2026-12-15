@@ -8,14 +8,20 @@ ALTER TABLE public.crm_stages ADD COLUMN IF NOT EXISTS ask_call_result boolean N
 CREATE OR REPLACE FUNCTION public.crm_stage_ask_default()
 RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
+  IF TG_OP = 'UPDATE' THEN   -- renamed to it just now (a switch turned off by hand stays off)
+    IF lower(btrim(OLD.name)) = 'qayta aloqa' THEN RETURN NEW; END IF;
+  END IF;
   IF lower(btrim(NEW.name)) = 'qayta aloqa' AND EXISTS (SELECT 1 FROM public.crm_pipelines WHERE id = NEW.pipeline_id AND NOT triggers_legacy) THEN
     NEW.ask_call_result := true;
   END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS trigger_crm_stage_ask_default ON public.crm_stages;
-CREATE TRIGGER trigger_crm_stage_ask_default BEFORE INSERT ON public.crm_stages
+CREATE TRIGGER trigger_crm_stage_ask_default BEFORE INSERT OR UPDATE OF name ON public.crm_stages
   FOR EACH ROW EXECUTE FUNCTION public.crm_stage_ask_default();
+-- new voronkalar opened between 118 and this migration
+UPDATE public.crm_stages s SET ask_call_result = true
+FROM public.crm_pipelines p WHERE p.id = s.pipeline_id AND NOT p.triggers_legacy AND lower(btrim(s.name)) = 'qayta aloqa';
 
 CREATE TABLE IF NOT EXISTS public.crm_call_results (
   id           bigserial PRIMARY KEY,
@@ -41,7 +47,8 @@ ALTER TABLE public.crm_notes ADD CONSTRAINT crm_notes_kind_check
   CHECK (kind IN ('note', 'created', 'stage', 'lead', 'merged', 'trigger', 'call_result'));
 
 -- ── Queue an entry's triggers (118's INSERT, shared by the stage move and the call answer)
-CREATE OR REPLACE FUNCTION public.crm_queue_entry(p_entry bigint, p_key text, p_from timestamptz, p_created boolean, p_by_trigger boolean)
+-- p_skip_had: leave out the triggers this entry already had (a bitim created in the stage, then its first answer)
+CREATE OR REPLACE FUNCTION public.crm_queue_entry(p_entry bigint, p_key text, p_from timestamptz, p_created boolean, p_by_trigger boolean, p_skip_had boolean DEFAULT false)
 RETURNS int LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE n int;
 BEGIN
@@ -54,11 +61,12 @@ BEGIN
   WHERE e.id = p_entry
     AND (t.event = 'stage_enter_or_create' OR t.event = CASE WHEN p_created THEN 'stage_create' ELSE 'stage_enter' END)
     AND NOT (p_by_trigger AND t.action = 'stage_set')
+    AND NOT (p_skip_had AND EXISTS (SELECT 1 FROM public.crm_trigger_runs r WHERE r.trigger_id = t.id AND r.entry_id = e.id AND r.status NOT IN ('cancelled', 'skipped')))
   ON CONFLICT (trigger_id, event_key) DO NOTHING;
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END $$;
-REVOKE ALL ON FUNCTION public.crm_queue_entry(bigint, text, timestamptz, boolean, boolean) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.crm_queue_entry(bigint, text, timestamptz, boolean, boolean, boolean) FROM PUBLIC, anon, authenticated;
 
 -- ── The move (118's function; changed: the 'dialog' via, and asking stages wait for the answer)
 CREATE OR REPLACE FUNCTION public.crm_lead_entry()
@@ -140,7 +148,7 @@ BEGIN
           || COALESCE(E'\n' || v_note, ''),
           jsonb_build_object('answer', p_answer, 'next_call_at', p_next_call_at), auth.uid());
   IF p_answer = 'no_answer' AND last.answer IS DISTINCT FROM 'no_answer' THEN
-    PERFORM public.crm_queue_entry(e.id, 'entry:' || e.id || ':' || v_id, now(), false, false);
+    PERFORM public.crm_queue_entry(e.id, 'entry:' || e.id || ':' || v_id, now(), false, false, last.id IS NULL);
   END IF;
   RETURN v_id;
 END $$;
@@ -358,7 +366,11 @@ BEGIN
   SELECT ask_call_result INTO v_ask FROM public.crm_stages WHERE id = t.stage_id;
 
   FOR b IN
-    SELECT l.id AS lead_id, e.id AS entry_id, COALESCE(e.entered_at, l.stage_changed_at, l.created_at) AS entered_at
+    -- in an asking stage the clock starts at the first unanswered call since the last "keyinroq"
+    SELECT l.id AS lead_id, e.id AS entry_id,
+           COALESCE((SELECT min(c.created_at) FROM public.crm_call_results c WHERE v_ask AND c.entry_id = e.id AND c.answer = 'no_answer'
+                     AND c.id > COALESCE((SELECT max(x.id) FROM public.crm_call_results x WHERE x.entry_id = e.id AND x.answer = 'later'), 0)),
+                    e.entered_at, l.stage_changed_at, l.created_at) AS entered_at
     FROM public.crm_leads l
     LEFT JOIN LATERAL (SELECT id, stage_id, entered_at FROM public.crm_lead_stage_entries WHERE lead_id = l.id ORDER BY id DESC LIMIT 1) e ON true
     WHERE l.stage_id = t.stage_id

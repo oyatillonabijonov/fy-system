@@ -4,7 +4,8 @@ import { Link, useNavigate, useParams } from "react-router-dom"
 import { ArrowLeft, Phone, PhoneIncoming, PhoneOutgoing, Trash, PaperPlaneRight, ArrowsLeftRight, Sparkle, CheckCircle, NotePencil, Tray, ChatCircleText, Copy, TelegramLogo, Lightning } from "@phosphor-icons/react"
 import { useAuth } from "@/context/AuthContext"
 import { useUsers } from "@/hooks/useUsers"
-import { useLead, useStages, usePipelines, useNotes, useLeadTasks, useUpdateLead, useDeleteLead, useAddNote, useDeleteNote, useAddTask, useLeadCalls, useRenameClient, useRecordCallResult, SOTUV_KEY } from "@/hooks/useSotuv"
+import { CallResultButton } from "@/components/sotuv/CallResultButton"
+import { useLead, useStages, usePipelines, useNotes, useLeadTasks, useUpdateLead, useDeleteLead, useAddNote, useDeleteNote, useAddTask, useLeadCalls, useRenameClient, SOTUV_KEY } from "@/hooks/useSotuv"
 import { useQueryClient } from "@tanstack/react-query"
 import { SOURCES, TASK_KINDS, kindLabel, toDue, getStages, subscribeLeadCalls, type Call, type FeedNote, type Lead, type SalesTask, type Stage, type TaskKind } from "@/lib/supabase/queries/sotuv"
 import { tashkentToday } from "@/lib/period"
@@ -127,7 +128,7 @@ function LeadView({ lead }: { lead: Lead }) {
                 {stages.filter((s) => s.is_won || s.is_lost).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </optgroup>
             </select>
-            {stage?.ask_call_result && <CallResultButton lead={lead} className="h-control-md" />}
+            {stage?.ask_call_result && <CallResultButton lead={lead} className="w-full h-control-md px-4 gap-2 text-base font-medium bg-surface hover:bg-mute-ghost-hover" />}
             {stage?.is_lost && (
               <LossReasonSelect value={lead.loss_reason} onPick={(r) => save({ loss_reason: r })} className={FIELD} />
             )}
@@ -339,7 +340,7 @@ function NoteItem({ note, canDelete, onDelete }: { note: FeedNote; canDelete: bo
     return (
       <div className="flex items-center gap-2 max-lg:gap-3 py-1.5 text-sm text-ink-muted">
         <span className="flex w-4 max-lg:w-7 max-lg:h-7 max-lg:items-center max-lg:rounded-full max-lg:bg-card justify-center shrink-0"><Icon size={16} /></span>
-        <span className="flex-1 min-w-0">
+        <span className="flex-1 min-w-0 whitespace-pre-line">
           {note.kind === "stage" ? <>Bosqich: <span className="text-ink">{note.text}</span></> : note.text}<span className="max-lg:hidden">{note.author ? ` · ${note.author.full_name}` : ""}</span>
           <span className="lg:hidden block tabular-nums">{[note.author?.full_name, when(note.created_at)].filter(Boolean).join(" · ")}</span>
         </span>
@@ -669,7 +670,7 @@ function LeadMobile(p: MobileProps) {
             </button>
           ))}
         </div>
-        {stage?.ask_call_result && <CallResultButton lead={lead} className="mt-3 h-12" />}
+        {stage?.ask_call_result && <CallResultButton lead={lead} className="mt-3 w-full h-12 px-4 gap-2 text-base font-medium bg-fill active:opacity-80" />}
         {stage?.is_lost && (
           <LossReasonSelect value={lead.loss_reason} onPick={(r) => save({ loss_reason: r })}
             className="mt-2 w-full h-12 px-4 rounded-control bg-surface-sunken text-base text-ink focus:outline-none" />
@@ -896,17 +897,5 @@ function MobileTaskSheet({ open, onClose, lead, today, users, onAdded }: {
         </div>
       </div>
     </Sheet>
-  )
-}
-
-/** A bitim in a stage that asks (121): what the last call gave, through the same dialog */
-function CallResultButton({ lead, className }: { lead: Lead; className: string }) {
-  const record = useRecordCallResult()
-  return (
-    <button type="button" disabled={record.isPending}
-      onClick={async () => { const call = await askCallResult(lead.client?.full_name ?? lead.name); if (call) record.mutate({ id: lead.id, call }) }}
-      className={`w-full px-4 inline-flex items-center justify-center gap-2 rounded-full bg-surface max-lg:bg-fill text-ink text-base font-medium hover:bg-mute-ghost-hover transition-colors disabled:opacity-40 ${className}`}>
-      <Phone size={16} />Qo'ng'iroq natijasi
-    </button>
   )
 }
