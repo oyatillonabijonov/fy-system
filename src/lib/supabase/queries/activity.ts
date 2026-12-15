@@ -9,6 +9,8 @@ export type ActivityEntityType =
   | "permission"
   | "kpi"
   | "cashback"
+  | "crm_trigger"
+  | "crm_pipeline"
 
 export interface ActivityLog {
   id: string

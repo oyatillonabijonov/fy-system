@@ -1,7 +1,7 @@
 import { attributionRows } from "@/lib/attribution"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
-import { ArrowLeft, Phone, PhoneIncoming, PhoneOutgoing, Trash, PaperPlaneRight, ArrowsLeftRight, Sparkle, CheckCircle, NotePencil, Tray, ChatCircleText, Copy, TelegramLogo } from "@phosphor-icons/react"
+import { ArrowLeft, Phone, PhoneIncoming, PhoneOutgoing, Trash, PaperPlaneRight, ArrowsLeftRight, Sparkle, CheckCircle, NotePencil, Tray, ChatCircleText, Copy, TelegramLogo, Lightning } from "@phosphor-icons/react"
 import { useAuth } from "@/context/AuthContext"
 import { useUsers } from "@/hooks/useUsers"
 import { useLead, useStages, usePipelines, useNotes, useLeadTasks, useUpdateLead, useDeleteLead, useAddNote, useDeleteNote, useAddTask, useLeadCalls, useRenameClient, SOTUV_KEY } from "@/hooks/useSotuv"
@@ -327,7 +327,7 @@ function NoteItem({ note, canDelete, onDelete }: { note: FeedNote; canDelete: bo
     )
   }
   if (note.kind !== "note") {
-    const Icon = note.kind === "stage" ? ArrowsLeftRight : Sparkle
+    const Icon = note.kind === "stage" ? ArrowsLeftRight : note.kind === "trigger" ? Lightning : Sparkle
     return (
       <div className="flex items-center gap-2 max-lg:gap-3 py-1.5 text-sm text-ink-muted">
         <span className="flex w-4 max-lg:w-7 max-lg:h-7 max-lg:items-center max-lg:rounded-full max-lg:bg-card justify-center shrink-0"><Icon size={16} /></span>
