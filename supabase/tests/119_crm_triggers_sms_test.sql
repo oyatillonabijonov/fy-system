@@ -165,22 +165,14 @@ BEGIN
   IF x->>'reason' IS DISTINCT FROM 'Bugun shu raqamga yuborilgan' THEN RAISE EXCEPTION 'TEST 2.5 FAILED (same phone today): %', x; END IF;
 END $$;
 
--- 6. a second ordinary SMS to that number today waits for tomorrow 09:00, then goes
+-- 6. a second ordinary SMS to that number today goes tomorrow 09:00 (124: it waits in the SMS queue, not as a pending run)
 SELECT pg_temp.back('02');
-CREATE TEMP TABLE r6 AS SELECT pg_temp.go('02', 'a3', false) AS x;
 DO $$
-DECLARE r public.crm_trigger_runs; x jsonb;
+DECLARE x jsonb; v timestamptz;
 BEGIN
-  SELECT * INTO r FROM public.crm_trigger_runs WHERE lead_id = 'b1190000-0000-0000-0000-000000000002' ORDER BY id DESC LIMIT 1;
-  IF r.status IS DISTINCT FROM 'pending' OR r.reason IS DISTINCT FROM 'Kunlik chegara — ertaga 09:00'
-     OR r.due_at IS DISTINCT FROM ((now() AT TIME ZONE 'Asia/Tashkent')::date + 1 + time '09:00') AT TIME ZONE 'Asia/Tashkent'
-     OR r.attempts <> 0 THEN RAISE EXCEPTION 'TEST 2.6 FAILED (reschedule): %', to_jsonb(r); END IF;
-  -- yesterday's send no longer counts
-  UPDATE public.crm_trigger_runs SET finished_at = finished_at - interval '1 day'
-  WHERE lead_id = 'b1190000-0000-0000-0000-000000000002' AND status = 'done';
-  UPDATE public.crm_trigger_runs SET status = 'running', attempts = 1, started_at = now() WHERE id = r.id;
-  x := public.crm_trigger_execute(r.id, false, '{}');
-  IF x->>'status' IS DISTINCT FROM 'done' THEN RAISE EXCEPTION 'TEST 2.6 FAILED (next day): %', x; END IF;
+  x := pg_temp.go('02', 'a3', false);
+  SELECT send_at INTO v FROM public.sms_campaigns WHERE id = (x->'result'->>'campaign_id')::uuid;
+  IF v IS DISTINCT FROM ((now() AT TIME ZONE 'Asia/Tashkent')::date + 1 + time '09:00') AT TIME ZONE 'Asia/Tashkent' THEN RAISE EXCEPTION 'TEST 2.6 FAILED (tomorrow 09:00): % %', v, x; END IF;
 END $$;
 
 -- 7. per-bitim cap for ordinary SMS; important ones pass
@@ -208,7 +200,7 @@ BEGIN
   IF x->>'reason' IS DISTINCT FROM 'Tadbir o''tgan' THEN RAISE EXCEPTION 'TEST 2.8 FAILED (event over): %', x; END IF;
   x := pg_temp.go('08', 'ff', false);
   IF x->>'status' IS DISTINCT FROM 'done' THEN RAISE EXCEPTION 'TEST 2.8 FAILED (general text in a lost stage): %', x; END IF;
-  IF has_function_privilege('authenticated', 'public.crm_trigger_execute(bigint, boolean, text[])', 'execute')
+  IF has_function_privilege('authenticated', 'public.crm_trigger_execute(bigint, boolean, text[], timestamptz)', 'execute')
   THEN RAISE EXCEPTION 'TEST 2.9 FAILED (API roles can execute)'; END IF;
 END $$;
 

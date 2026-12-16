@@ -63,7 +63,7 @@ BEGIN
     RAISE EXCEPTION 'TEST 5 FAILED: API set eskiz_id'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   INSERT INTO public.sms_templates (title, text, status) VALUES ('Yangi', 'Yangi matn {ism}', 'moderation');
   UPDATE public.sms_templates SET text = 'Salom {ism}! {sana} kuni kutib qolamiz' WHERE id = 'a9500000-0000-0000-0000-000000000001';
-  IF (SELECT status || coalesce(eskiz_id::text, '-') || coalesce(kind, '-') FROM public.sms_templates WHERE id = 'a9500000-0000-0000-0000-000000000001') <> 'moderation--' THEN
+  IF (SELECT status || coalesce(eskiz_id::text, '-') || coalesce(kind, '-') FROM public.sms_templates WHERE id = 'a9500000-0000-0000-0000-000000000001') <> 'moderation-promo' THEN   -- 124: a changed text is advertising again
     RAISE EXCEPTION 'TEST 5 FAILED: edited approved text stayed approved'; END IF;
   RAISE NOTICE 'TESTS 1-5 ok';
 END $$;

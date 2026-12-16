@@ -304,7 +304,12 @@ Hamma triggerga o'z-o'zidan amal qiladi.
 | Vazifalar | Bitim bosqichdan chiqsa, oldingi bosqichda trigger ochgan vazifa yopiladi, keyin yangisi ochiladi. Xodim qo'lda ochganiga tegilmaydi. Baribir ochiq qo'ng'iroq vazifasi qolsa, ikkinchisi ochilmaydi |
 | Vaqt | Hamma vaqt Asia/Tashkent. Ish kunlari dushanba–shanba, 09:00–18:00 (vazifa muddatlari uchun), sozlamada o'zgaradi |
 
-SMS yuborish soatiga cheklov yo'q: SMS trigger belgilagan vaqtda ketadi.
+~~SMS yuborish soatiga cheklov yo'q: SMS trigger belgilagan vaqtda ketadi.~~ **Bekor qilindi (buyurtmachi, 2026-12-16), o'rniga (124-migratsiya):**
+
+- Reklama SMS faqat 09:00–18:00 da ketadi, kechrog'i keyingi 09:00 ga suriladi. Trigger, SMS bo'limi, mijoz va bitim kartasi uchun bir xil; "Muhim SMS" chetlab o'tmaydi. Eslatma (to'lov tasdig'i, tasdiqlash kodi) istalgan soatda ketadi.
+- Matn turini admin Shablonlar'da belgilaydi (Eskiz'ga qayta ketmaydi); yangi matn — Reklama.
+- Kutgan trigger SMS ketishidan oldin bitim hali shu bosqichda ekani qayta tekshiriladi.
+- Kunlik chegaraga tushgan SMS tashlanmaydi, keyingi bo'sh kunning 09:00 iga qo'yiladi.
 
 ## 10. Huquqlar
 

@@ -1,7 +1,8 @@
 // SMS through Eskiz (migration 083, 095): drains due sms_messages into notify.eskiz.uz, records Eskiz's
 // delivery callback (POST /hooks/sms/status?token=…) and keeps sms_templates in sync with Eskiz
 // (POST /hooks/sms/templates/sync, every 10 min). Woken by pg_notify('sms_outbox'),
-// plus a 30 s poll. Sends only 9:00–21:00 Tashkent — anything left waits for the morning.
+// plus a 30 s poll. An advertising text goes only 09:00–18:00 Tashkent, a reminder at once (124: sms_next_send);
+// sms_take re-checks each message right before it goes.
 // Env: ESKIZ_EMAIL / ESKIZ_PASSWORD (the SMS gateway's login, not the cabinet's), ESKIZ_FROM (4546).
 // Unset = the queue just waits.
 
@@ -58,12 +59,6 @@ async function callbackToken(): Promise<string> {
   return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
-/** Tashkent hour (UTC+5, no DST) */
-export const sendingHours = (now = new Date()): boolean => {
-  const h = (now.getUTCHours() + 5) % 24
-  return h >= 9 && h < 21
-}
-
 /** Eskiz delivery status → ours (null = still on its way) */
 export function mapStatus(s: string): "delivered" | "failed" | null {
   const v = s.toUpperCase()
@@ -80,10 +75,10 @@ export const toPattern = (text: string): string => text.replace(BLANK, (_, k: st
 const squash = (s: string) => s.replace(/\s+/g, " ").trim()
 export const sameText = (a: string, b: string): boolean => squash(a) === squash(b)
 
-export function eskizState(s: string): { status: "approved" | "moderation" | "rejected"; kind: "promo" | "reminder" | null } {
-  if (s === "service") return { status: "approved", kind: "reminder" }
-  if (s === "reklama") return { status: "approved", kind: "promo" }
-  return { status: s === "rejected" ? "rejected" : "moderation", kind: null }   // unknown = still waiting
+/** Only the state: which texts are advertising is ours to say (124: set_sms_template_kind), not Eskiz's service / reklama */
+export function eskizState(s: string): "approved" | "moderation" | "rejected" {
+  if (s === "service" || s === "reklama") return "approved"
+  return s === "rejected" ? "rejected" : "moderation"   // unknown = still waiting
 }
 
 /** A template made on my.eskiz.uz: its %w / %d holes become blanks {matn1}, {matn2}… */
@@ -128,13 +123,13 @@ export function syncTemplates(sql: Sql): Promise<void> {
         ?? ours.find((o) => o.eskiz_id === null && o.pattern !== null && sameText(o.pattern, e.template))
         ?? ours.find((o) => o.eskiz_id === null && o.status === "draft" && sameText(o.text, original))   // an old saved text Eskiz approved
       if (mine) {
-        await sql`update sms_templates set eskiz_id = ${e.id}, status = ${st.status}, kind = ${st.kind}, pattern = ${e.template},
+        await sql`update sms_templates set eskiz_id = ${e.id}, status = ${st}, pattern = ${e.template},
                     text = ${mine.status === "draft" ? importText(e.template) : mine.text}, checked_at = now() where id = ${mine.id}`
         mine.eskiz_id = e.id
       } else {
         const title = squash(original).split(" ").slice(0, 5).join(" ")
-        await sql`insert into sms_templates (title, text, status, kind, eskiz_id, pattern, checked_at, created_by)
-                  values (${title || "Shablon"}, ${importText(e.template)}, ${st.status}, ${st.kind}, ${e.id}, ${e.template}, now(), null)
+        await sql`insert into sms_templates (title, text, status, eskiz_id, pattern, checked_at, created_by)
+                  values (${title || "Shablon"}, ${importText(e.template)}, ${st}, ${e.id}, ${e.template}, now(), null)
                   on conflict (eskiz_id) do nothing`
       }
     }
@@ -148,19 +143,21 @@ export function syncTemplates(sql: Sql): Promise<void> {
 let running = false
 let again = false
 
-/** Due messages (095: a scheduled send waits for its time; a cancelled one never goes); at night only any_hour ones */
-export function selectDue(sql: Sql, anyHourOnly: boolean) {
+/** Due messages: their time has come, and the hour allows their kind. Reminders (a payment confirmation) first.
+ *  `at` is for the tests; the clock is the database's */
+export function selectDue(sql: Sql, at: string | null = null) {
   return sql<{ id: number; phone: string; text: string }[]>`
     select m.id, m.phone, m.text from sms_messages m join sms_campaigns c on c.id = m.campaign_id
-    where m.status = 'queued' and c.send_at <= now() and c.cancelled_at is null and (c.any_hour or not ${anyHourOnly})
-    order by m.id limit 50`
+    cross join (select coalesce(${at}::timestamptz, now()) as now) t
+    where m.status = 'queued' and c.send_at <= t.now and c.cancelled_at is null and sms_next_send(c.kind, t.now) <= t.now
+    order by c.kind = 'promo', m.id limit 50`
 }
 
 /** A failed send: retried up to MAX_ATTEMPTS — except a trigger SMS Eskiz may have taken, which waits as 'check' */
 export async function markFailure(sql: Sql, id: number, err: unknown): Promise<void> {
   const msg = err instanceof Error ? err.message : String(err)
-  // Advertising may go only 9:00–18:00 (PP-265, 2026), and Eskiz decides by itself what is advertising — even an approved
-  // "service" text. Refused for the hour: the campaign waits for the next morning (09:05, their clock may differ from ours)
+  // Eskiz decides by itself what is advertising (PP-265, 2026), so it may refuse at night even a text we call a reminder:
+  // the campaign waits for the next morning (09:05, their clock may differ from ours)
   if (/09:00\D+18:00/.test(msg)) {
     await sql`with m as (update sms_messages set error = ${msg}, updated_at = now() where id = ${id} returning campaign_id)
               update sms_campaigns c set send_at = (date_trunc('day', now() at time zone 'Asia/Tashkent' - interval '9 hours 5 minutes')
@@ -175,17 +172,19 @@ export async function markFailure(sql: Sql, id: number, err: unknown): Promise<v
             from sms_campaigns c where c.id = m.campaign_id and m.id = ${id}`
 }
 
-async function drain(sql: Sql): Promise<void> {
+export async function drain(sql: Sql, at: string | null = null): Promise<void> {
   if (running) { again = true; return }
   running = true
   try {
     const callback = `${BASE}/hooks/sms/status?token=${await callbackToken()}`
     do {
       again = false
-      // Outside 9–21 only trigger SMS (119: any_hour) go; the rest wait for the morning
-      const rows = await selectDue(sql, !sendingHours())
+      const rows = await selectDue(sql, at)
       for (const row of rows) {
         try {
+          // a batch takes minutes: 18:00 may have passed, the bitim may have moved on
+          const [{ ok }] = await sql<{ ok: boolean }[]>`select sms_take(${row.id}, coalesce(${at}::timestamptz, now())) as ok`
+          if (!ok) continue
           const form = new FormData()
           form.append("mobile_phone", row.phone.replace(/\D/g, ""))
           form.append("message", row.text)

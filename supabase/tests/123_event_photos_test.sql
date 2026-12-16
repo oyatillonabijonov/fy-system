@@ -87,6 +87,9 @@ DO $$ DECLARE v bigint; x jsonb; BEGIN
   UPDATE public.crm_trigger_runs SET status = 'running', attempts = 1, started_at = now() WHERE id = v;
   x := public.crm_trigger_execute(v, false);
   IF x->>'status' IS DISTINCT FROM 'done' OR (SELECT text FROM public.sms_messages WHERE phone = '+998901230001') IS DISTINCT FROM 'Rasmlar: https://api.fikryetakchilari.uz/r/bn913' THEN RAISE EXCEPTION 'TEST 6 FAILED (sent): %', x; END IF;
+  -- still in the SMS queue: waiting, not sent (124)
+  IF (public.event_photos_status('e1230000-0000-0000-0000-000000000001')->>'waiting') IS DISTINCT FROM '1' THEN RAISE EXCEPTION 'TEST 7 FAILED (queued = waiting)'; END IF;
+  UPDATE public.sms_messages SET status = 'sent' WHERE phone = '+998901230001';
   -- sent: the code is in a client's phone, it can't change any more
   x := public.event_photos_status('e1230000-0000-0000-0000-000000000001');
   IF (x->>'locked')::boolean IS DISTINCT FROM true OR (x->>'sent')::int IS DISTINCT FROM 1 OR (x->>'recipients')::int IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'TEST 7 FAILED (status): %', x; END IF;
@@ -150,6 +153,7 @@ DO $$ DECLARE a text; b text; BEGIN
 END $$;
 -- I4: counted on the event it was for, even after the voronka takes another event
 UPDATE public.crm_pipelines SET event_id = 'e1230000-0000-0000-0000-000000000002' WHERE id = 'c1230000-0000-0000-0000-000000000009';
+UPDATE public.sms_messages SET status = 'sent' WHERE phone = '+998901230005';
 DO $$ BEGIN
   IF (public.event_photos_status('e1230000-0000-0000-0000-000000000009')->>'sent') IS DISTINCT FROM '1' OR (public.event_photos_status('e1230000-0000-0000-0000-000000000002')->>'sent') IS DISTINCT FROM '0' THEN RAISE EXCEPTION 'TEST R.I4 FAILED'; END IF;
 END $$;

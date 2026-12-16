@@ -5,6 +5,7 @@ import { Pager } from "@/components/ui/Pager"
 import { tbl } from "@/components/ui/table"
 import { useTriggerRuns } from "@/hooks/useTriggers"
 import { RUNS_PAGE, type RunStatus, type TriggerRun } from "@/lib/supabase/queries/triggers"
+import { queuedLabel, waits } from "@/lib/sms"
 import { addDays, dueLabel } from "@/components/vazifalar/pickers"
 import { tashkentClock, tashkentToday } from "@/lib/period"
 
@@ -47,6 +48,8 @@ export function TriggerHistory({ pipelineId, open, onClose }: { pipelineId: stri
 
 function Row({ r, today }: { r: TriggerRun; today: string }) {
   const s = STATUS[r.status]
+  // an SMS put off to the morning or the next free day (124)
+  const held = r.status === "done" && !!r.result?.send_at && waits("promo", r.result.send_at)
   return (
     <li className="py-3 border-b border-line flex items-start justify-between gap-3">
       <span className="min-w-0">
@@ -56,7 +59,7 @@ function Row({ r, today }: { r: TriggerRun; today: string }) {
           {!r.lead && r.participant && <span className="text-ink-muted"> · {r.participant.full_name}</span>}
         </span>
         <span className={`block text-sm ${s.cls}`}>
-          {s.label}{r.result?.dry_run ? " (sinov rejimi)" : ""}{r.reason ? ` — ${r.reason}` : ""}
+          {held ? `SMS ${queuedLabel("promo", r.result!.send_at!).toLowerCase()}` : s.label}{r.result?.dry_run ? " (sinov rejimi)" : ""}{r.reason ? ` — ${r.reason}` : ""}
         </span>
       </span>
       <span className="shrink-0 text-sm text-ink-muted tabular-nums whitespace-nowrap">{when(r.finished_at ?? r.due_at, today)}</span>

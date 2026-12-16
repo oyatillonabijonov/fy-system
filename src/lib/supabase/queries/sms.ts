@@ -17,7 +17,7 @@ export const SMS_STATUS: Record<SmsStatus, { label: string; cls: string }> = {
 }
 
 export interface SmsRecipient { id: string; full_name: string; phone: string | null; sms_opt_out: boolean; is_customer: boolean }
-/** 095: a template written here; Eskiz approves it (status, kind come from Eskiz through amo-sync) */
+/** 095: a template written here; Eskiz approves it (amo-sync brings the status). `kind` is ours, set by an admin (124) */
 export type TemplateStatus = "draft" | "moderation" | "approved" | "rejected"
 /** `pattern` = what Eskiz approved (the last check before sending); `error` = why Eskiz refused the submission */
 export interface SmsTemplate { id: string; title: string; text: string; status: TemplateStatus; kind: SmsKind | null; hidden: boolean; created_at: string; pattern: string | null; error: string | null; event_id: string | null; is_general: boolean }
@@ -31,7 +31,9 @@ export const KIND_LABEL: Record<SmsKind, string> = { reminder: "Eslatma", promo:
 export interface SmsCampaign {
   id: string; kind: SmsKind; text: string; created_at: string; author: string | null; created_by: string | null
   total: number; queued: number; sent: number; delivered: number; failed: number
-  send_at: string; cancelled: number; template_title: string | null
+  /** when it goes / went to Eskiz: the first and the last message of the send (124) */
+  send_at: string; first_sent_at: string | null; last_sent_at: string | null
+  cancelled: number; template_title: string | null
 }
 export interface SmsMessage { id: number; campaign_id: string; client_id: string | null; phone: string; text: string; status: SmsStatus; error: string | null; created_at: string; sent_at: string | null }
 
@@ -78,6 +80,12 @@ export async function setSmsTemplateTag(v: { id: string; eventId: string | null;
   if (error) throw error
 }
 
+/** Admin: is this text (and its Eskiz twins) advertising or a reminder — Eskiz isn't asked again (124) */
+export async function setSmsTemplateKind(v: { id: string; kind: SmsKind }): Promise<void> {
+  const { error } = await db.rpc("set_sms_template_kind", { p_template: v.id, p_kind: v.kind })
+  if (error) throw error
+}
+
 export async function deleteSmsTemplate(id: string): Promise<void> {
   const { error } = await db.from("sms_templates").delete().eq("id", id)
   if (error) throw error
@@ -91,7 +99,7 @@ const SEND_ERRORS: Record<string, string> = {
   forbidden: "SMS yuborishga ruxsat yo'q",
 }
 
-/** 095: an approved template to these clients, now or at `sendAt` (amo-sync sends 9:00–21:00 only) */
+/** 095: an approved template to these clients, now or at `sendAt` (advertising goes 09:00–18:00 only, 124) */
 export async function sendSmsTemplate(v: { templateId: string; values: Record<string, string>; clientIds: string[]; sendAt: string | null }): Promise<{ queued: number; skipped: number }> {
   const { data, error } = await db.rpc("send_sms_template", { p_template: v.templateId, p_values: v.values, p_client_ids: v.clientIds, p_send_at: v.sendAt })
   if (error) {
@@ -122,19 +130,19 @@ export async function getSmsMessages(filter: { campaignId?: string; clientId?: s
   return data as SmsMessage[]
 }
 
-export interface ClientSmsRow extends SmsMessage { author: string | null; send_at: string; bulk: boolean }
+export interface ClientSmsRow extends SmsMessage { author: string | null; kind: SmsKind; send_at: string; bulk: boolean }
 
 /** A client's SMS for the bitim feed and the card: who sent it, when it goes, whether it was a bulk send */
 export async function getClientSms(clientId: string): Promise<ClientSmsRow[]> {
   const { data, error } = await db.from("sms_messages")
-    .select("id, campaign_id, client_id, phone, text, status, error, created_at, sent_at, campaign:campaign_id(send_at, author:created_by(full_name))")
+    .select("id, campaign_id, client_id, phone, text, status, error, created_at, sent_at, campaign:campaign_id(kind, send_at, author:created_by(full_name))")
     .eq("client_id", clientId).order("id", { ascending: false })
   if (error) throw error
-  const rows = data as unknown as (SmsMessage & { campaign: { send_at: string; author: { full_name: string } | null } | null })[]
+  const rows = data as unknown as (SmsMessage & { campaign: { kind: SmsKind; send_at: string; author: { full_name: string } | null } | null })[]
   const ids = [...new Set(rows.map((r) => r.campaign_id))]
   const { data: stats } = ids.length ? await db.from("sms_campaign_stats").select("id, total").in("id", ids) : { data: [] }
   const total = new Map(((stats ?? []) as { id: string; total: number }[]).map((r) => [r.id, r.total]))
-  return rows.map(({ campaign, ...m }) => ({ ...m, author: campaign?.author?.full_name ?? null, send_at: campaign?.send_at ?? m.created_at, bulk: (total.get(m.campaign_id) ?? 1) > 1 }))
+  return rows.map(({ campaign, ...m }) => ({ ...m, author: campaign?.author?.full_name ?? null, kind: campaign?.kind ?? "promo", send_at: campaign?.send_at ?? m.created_at, bulk: (total.get(m.campaign_id) ?? 1) > 1 }))
 }
 
 /** Client ids with a bitim in a voronka (and bosqich) — the bulk page's filter */

@@ -5,10 +5,11 @@ import { useEvents } from "@/hooks/useEvents"
 import { usePipelines, useStages } from "@/hooks/useSotuv"
 import {
   useSmsRecipients, useEventClientIds, usePipelineClientIds, useSmsTemplates, useSaveSmsTemplate, useSubmitSmsTemplate,
-  useHideSmsTemplate, useSetSmsTemplateTag, useDeleteSmsTemplate, useSyncSmsTemplates, useSendSmsTemplate, useSmsCampaigns, useSmsMessages, useCancelSmsCampaign,
+  useHideSmsTemplate, useSetSmsTemplateTag, useSetSmsTemplateKind, useDeleteSmsTemplate, useSyncSmsTemplates, useSendSmsTemplate, useSmsCampaigns, useSmsMessages, useCancelSmsCampaign,
 } from "@/hooks/useSms"
-import { SMS_STATUS, TEMPLATE_STATUS, KIND_LABEL, type SmsTemplate } from "@/lib/supabase/queries/sms"
-import { blanks, fillTemplate, fitsTemplate, smsParts } from "@/lib/sms"
+import { SMS_STATUS, TEMPLATE_STATUS, KIND_LABEL, type SmsCampaign, type SmsKind, type SmsTemplate } from "@/lib/supabase/queries/sms"
+import { blanks, fillTemplate, fitsTemplate, nextSend, queuedLabel, sendNote, smsParts, waits } from "@/lib/sms"
+import { useAuth } from "@/context/AuthContext"
 import { formatPhone } from "@/lib/format"
 import { confirmAction } from "@/lib/confirm"
 import { tbl } from "@/components/ui/table"
@@ -99,6 +100,7 @@ function Compose({ onSent, onTemplates }: { onSent: () => void; onTemplates: () 
     return n
   })
 
+  const note = sendNote(t?.kind ?? null, schedule && later ? new Date(later) : new Date())
   const ready = !!t && !missing && fits && sendable > 0 && !send.isPending && (!schedule || !!later)
   const sendLabel = send.isPending ? "Yuborilmoqda…" : !t ? "Shablonni tanlang" : sendable ? `${sendable} ta mijozga ${schedule ? "rejalashtirish" : "yuborish"}` : "Mijozlarni tanlang"
 
@@ -106,7 +108,7 @@ function Compose({ onSent, onTemplates }: { onSent: () => void; onTemplates: () 
     if (!t) return
     const ok = await confirmAction({
       title: schedule ? "SMS rejalashtirilsinmi?" : "SMS yuborilsinmi?",
-      message: `${sendable} ta mijozga «${t.title}» (${KIND_LABEL[t.kind!].toLowerCase()}), har biri ${parts} bo'lak — jami ${sendable * parts} ta SMS${schedule && later ? `, ${when(toIso(later)!)} da` : ""}.`,
+      message: `${sendable} ta mijozga «${t.title}» (${KIND_LABEL[t.kind!].toLowerCase()}), har biri ${parts} bo'lak — jami ${sendable * parts} ta SMS${schedule && later ? `, ${when(nextSend(t.kind!, new Date(later)).toISOString())} da` : ""}. ${note}`,
       confirmLabel: schedule ? "Rejalashtirish" : "Yuborish",
       danger: false,
     })
@@ -165,7 +167,7 @@ function Compose({ onSent, onTemplates }: { onSent: () => void; onTemplates: () 
           className={`${pill} max-lg:hidden flex items-center justify-center gap-2 bg-accent text-ink-on-accent hover:bg-accent-hover disabled:opacity-40 disabled:pointer-events-none`}>
           <PaperPlaneTilt size={16} />{sendLabel}
         </button>
-        <p className="max-lg:hidden text-sm text-ink-faint -mt-2">SMS 9:00–21:00 oralig'ida ketadi; kechroq yuborilgani ertalab 9:00 da jo'naydi.</p>
+        <p className="text-sm text-ink-faint lg:-mt-2">{note}</p>
       </section>
 
       {/* Recipients */}
@@ -269,6 +271,8 @@ function Templates() {
   const hide = useHideSmsTemplate()
   const del = useDeleteSmsTemplate()
   const tag = useSetSmsTemplateTag()
+  const kind = useSetSmsTemplateKind()
+  const { isAdmin } = useAuth()
   const { data: events = [] } = useEvents()
   const [editing, setEditing] = useState<SmsTemplate | "new" | null>(null)
   const [showHidden, setShowHidden] = useState(false)
@@ -289,7 +293,7 @@ function Templates() {
         </button>
         {hiddenCount > 0 && <button type="button" onClick={() => setShowHidden(!showHidden)} className="text-sm text-ink-muted underline underline-offset-2 hover:text-ink">{showHidden ? "Yashirinlarni berkitish" : `Yashirinlar (${hiddenCount})`}</button>}
       </div>
-      <p className="text-sm text-ink-muted">Shablon yozing — u Eskiz'ga tasdiqlashga ketadi. Tasdiqlangach, yuborishda tanlash mumkin. <code className="text-ink">{"{ism}"}</code> o'rniga mijoz ismi qo'yiladi; boshqa bo'sh joylarni <code className="text-ink">{"{sana}"}</code> kabi yozing — yuborishda to'ldiriladi.</p>
+      <p className="text-sm text-ink-muted">Shablon yozing — u Eskiz'ga tasdiqlashga ketadi. Tasdiqlangach, yuborishda tanlash mumkin. <code className="text-ink">{"{ism}"}</code> o'rniga mijoz ismi qo'yiladi; boshqa bo'sh joylarni <code className="text-ink">{"{sana}"}</code> kabi yozing — yuborishda to'ldiriladi. Yangi matn «Reklama» bo'lib tushadi va faqat 09:00–18:00 da ketadi; to'lov tasdig'i kabi matnni admin «Eslatma» qiladi, u istalgan soatda ketadi.</p>
 
       {isLoading ? <p className={tbl.empty}>Yuklanmoqda…</p>
         : rows.length === 0 ? <p className={tbl.empty}>Hali shablon yo'q</p>
@@ -300,7 +304,12 @@ function Templates() {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-base font-semibold text-ink">{t.title}</span>
                   <span className={`h-6 px-2 inline-flex items-center rounded-full text-xs font-medium whitespace-nowrap ${TEMPLATE_STATUS[t.status].cls}`}>{TEMPLATE_STATUS[t.status].label}</span>
-                  {t.kind && <span className="h-6 px-2 inline-flex items-center rounded-full bg-surface text-xs font-medium text-ink whitespace-nowrap">{KIND_LABEL[t.kind]}</span>}
+                  {t.kind && (isAdmin
+                    ? <select aria-label="Matn turi" value={t.kind} disabled={kind.isPending} onChange={(e) => kind.mutate({ id: t.id, kind: e.target.value as SmsKind })}
+                        className="h-6 pl-2 pr-6 rounded-full bg-surface text-xs font-medium text-ink [field-sizing:content]">
+                        {(["promo", "reminder"] as const).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                      </select>
+                    : <span className="h-6 px-2 inline-flex items-center rounded-full bg-surface text-xs font-medium text-ink whitespace-nowrap">{KIND_LABEL[t.kind]}</span>)}
                   {t.status === "approved" && (
                     // which event's triggers this text is for (119) — an ERP label, Eskiz's text is untouched
                     <select aria-label="Tadbir belgisi" value={t.is_general ? "general" : t.event_id ?? ""}
@@ -382,7 +391,7 @@ function History() {
   const cancel = useCancelSmsCampaign()
   const rows = data?.rows ?? []
   const total = data?.total ?? 0
-  const later = (c: { send_at: string; queued: number }) => c.queued > 0 && new Date(c.send_at) > new Date()
+  const later = (c: SmsCampaign) => c.queued > 0 && waits(c.kind, c.send_at)
   const cancelBtn = (c: { id: string }) => (
     <button type="button" onClick={async (e) => { e.stopPropagation(); if (await confirmAction({ title: "Rejalashtirilgan SMS bekor qilinsinmi?", message: "Hali ketmagan xabarlar yuborilmaydi." })) cancel.mutate(c.id) }}
       className="h-7 px-3 rounded-full bg-surface text-danger-text text-xs font-medium hover:bg-mute-ghost-hover whitespace-nowrap">Bekor qilish</button>
@@ -398,7 +407,8 @@ function History() {
                 className="w-full px-4 py-3 flex items-start gap-3 text-left active:bg-surface-sunken-hover">
                 <span className="flex-1 min-w-0 flex flex-col gap-1.5">
                   <span className="text-base font-medium text-ink line-clamp-2 break-words">{c.template_title ?? c.text}</span>
-                  <span className="text-sm text-ink-muted truncate tabular-nums">{when(c.created_at)} · {c.author ?? "—"}{later(c) ? ` · ${when(c.send_at)} da ketadi` : ""}</span>
+                  <span className="text-sm text-ink-muted truncate tabular-nums">Navbatga {when(c.created_at)} · {c.author ?? "—"}</span>
+                  <SentAt c={c} prefix="Eskiz yubordi: " />
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm tabular-nums">
                     <span className="h-6 px-2 rounded-full bg-surface text-xs font-medium text-ink flex items-center">{KIND_LABEL[c.kind]}</span>
                     <span><span className="text-success">{c.delivered}</span><span className="text-ink-muted"> / {c.total} yetdi</span></span>
@@ -418,20 +428,18 @@ function History() {
         <table className={tbl.table}>
           <thead>
             <tr>
-              <th className={tbl.th}>Vaqt</th><th className={tbl.th}>Turi</th><th className={tbl.th}>Shablon / matn</th>
+              <th className={tbl.th}>Navbatga qo'yilgan</th><th className={tbl.th}>Eskiz yuborgan</th><th className={tbl.th}>Turi</th><th className={tbl.th}>Shablon / matn</th>
               <th className={tbl.th}>Kim</th><th className={`${tbl.th} text-right`}>Holat</th>
             </tr>
           </thead>
           <tbody>
-            {isLoading ? <tr><td colSpan={5} className={tbl.empty}>Yuklanmoqda…</td></tr>
-              : rows.length === 0 ? <tr><td colSpan={5} className={tbl.empty}>Hali SMS yuborilmagan</td></tr>
+            {isLoading ? <tr><td colSpan={6} className={tbl.empty}>Yuklanmoqda…</td></tr>
+              : rows.length === 0 ? <tr><td colSpan={6} className={tbl.empty}>Hali SMS yuborilmagan</td></tr>
               : rows.map((c) => (
                 <Fragment key={c.id}>
                   <tr className={`${tbl.tr} cursor-pointer`} onClick={() => setOpen(open === c.id ? null : c.id)}>
-                    <td className={`${tbl.td} whitespace-nowrap tabular-nums`}>
-                      {when(c.created_at)}
-                      {later(c) && <span className="block text-sm text-warning-text">{when(c.send_at)} da ketadi</span>}
-                    </td>
+                    <td className={`${tbl.td} whitespace-nowrap tabular-nums`}>{when(c.created_at)}</td>
+                    <td className={tbl.td}><SentAt c={c} /></td>
                     <td className={tbl.td}>{KIND_LABEL[c.kind]}</td>
                     <td className={`${tbl.td} max-w-md`}>
                       {c.template_title && <span className="block text-sm font-medium text-ink">{c.template_title}</span>}
@@ -447,7 +455,7 @@ function History() {
                       {later(c) && <span className="block mt-1">{cancelBtn(c)}</span>}
                     </td>
                   </tr>
-                  {open === c.id && <tr><td colSpan={5} className="px-4 py-3 border-b border-line bg-surface-sunken"><CampaignMessages campaignId={c.id} /></td></tr>}
+                  {open === c.id && <tr><td colSpan={6} className="px-4 py-3 border-b border-line bg-surface-sunken"><CampaignMessages campaignId={c.id} /></td></tr>}
                 </Fragment>
               ))}
           </tbody>
@@ -455,6 +463,18 @@ function History() {
       </div>
       <Pager page={page} pageCount={Math.max(1, Math.ceil(total / 20))} total={total} onPage={setPage} />
     </div>
+  )
+}
+
+/** When Eskiz took the send (a bulk one: from – to), and when the rest goes */
+function SentAt({ c, prefix = "" }: { c: SmsCampaign; prefix?: string }) {
+  const from = c.first_sent_at && when(c.first_sent_at), to = c.last_sent_at && when(c.last_sent_at)
+  return (
+    <span className="flex flex-col text-sm tabular-nums">
+      {from && <span className="text-ink-muted">{prefix}{from}{to !== from ? ` – ${to}` : ""}</span>}
+      {c.queued > 0 && <span className="text-warning-text">{queuedLabel(c.kind, c.send_at)}</span>}
+      {!from && c.queued === 0 && !prefix && <span className="text-ink-faint">—</span>}
+    </span>
   )
 }
 
@@ -468,7 +488,7 @@ function CampaignMessages({ campaignId }: { campaignId: string }) {
         <div key={m.id} className="flex items-center justify-between gap-4 text-sm py-1">
           <span className="tabular-nums text-ink">{formatPhone(m.phone)}</span>
           <span className={`${SMS_STATUS[m.status].cls} truncate`} title={m.error ?? undefined}>
-            {SMS_STATUS[m.status].label}{m.status === "failed" && m.error ? ` — ${m.error}` : ""}
+            {SMS_STATUS[m.status].label}{m.sent_at ? ` · ${when(m.sent_at)}` : ""}{(m.status === "failed" || m.status === "cancelled") && m.error ? ` — ${m.error}` : ""}
           </span>
         </div>
       ))}

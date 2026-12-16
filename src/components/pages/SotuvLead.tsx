@@ -26,6 +26,7 @@ import { AnketaLinkButton } from "@/components/anketa/AnketaLinkButton"
 import { AnketaPending } from "@/components/anketa/AnketaReview"
 import { useClientSms } from "@/hooks/useSms"
 import { SMS_STATUS, type ClientSmsRow } from "@/lib/supabase/queries/sms"
+import { queuedLabel } from "@/lib/sms"
 import { usePhone } from "@/context/PhoneContext"
 import { toast } from "@/lib/toast"
 import { TgWidget } from "@/components/telegram/TgWidget"
@@ -529,7 +530,6 @@ function SmsSheet({ open, onClose, client }: { open: boolean; onClose: () => voi
 
 /** An SMS to the bitim's client in the feed: text, who, when, delivery */
 function SmsItem({ sms }: { sms: ClientSmsRow }) {
-  const scheduled = sms.status === "queued" && new Date(sms.send_at) > new Date()
   return (
     <div className="flex gap-3 py-2">
       <span className="w-7 h-7 rounded-full bg-surface-sunken max-lg:bg-card text-ink-muted flex items-center justify-center shrink-0"><ChatCircleText size={16} /></span>
@@ -537,7 +537,8 @@ function SmsItem({ sms }: { sms: ClientSmsRow }) {
         <div className="flex flex-wrap items-center gap-x-2 text-sm text-ink-muted">
           <span className="text-ink">SMS{sms.bulk ? " · ommaviy" : ""}</span>
           {sms.author && <span className="truncate">· {sms.author}</span>}
-          <span className={SMS_STATUS[sms.status].cls} title={sms.error ?? undefined}>· {scheduled ? `${when(sms.send_at)} da ketadi` : SMS_STATUS[sms.status].label}</span>
+          <span className={SMS_STATUS[sms.status].cls} title={sms.error ?? undefined}>· {sms.status === "queued" ? queuedLabel(sms.kind, sms.send_at) : SMS_STATUS[sms.status].label}</span>
+          {sms.sent_at && when(sms.sent_at) !== when(sms.created_at) && <span className="tabular-nums">· ketdi {when(sms.sent_at)}</span>}
           <span className="tabular-nums ml-auto shrink-0">{when(sms.created_at)}</span>
         </div>
         <p className="mt-1 rounded-control bg-surface-sunken px-3 py-2 text-base text-ink whitespace-pre-wrap break-words">{sms.text}</p>
