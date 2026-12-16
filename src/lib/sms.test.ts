@@ -1,6 +1,6 @@
 // bun test src/lib/sms.test.ts
 import { expect, test } from "bun:test"
-import { blanks, fillTemplate, fitsTemplate, smsParts, toPattern } from "./sms"
+import { blanks, fillTemplate, fitsTemplate, nextSend, queuedLabel, sendNote, smsParts, toPattern } from "./sms"
 
 // Real templates from the Eskiz account and the texts it approved them from
 const MISSED = "Sizga afsus bog'lana olmadik.  \n%w{1,15} uchun %d{1,3} ga qayta aloqaga chiqing."
@@ -43,4 +43,22 @@ test("{havola}: the anketa link blank (097) is an ordinary blank and a filled UR
   const t = "{ism}, ma'lumotlaringizni to'ldiring: {havola}"
   expect(blanks(t)).toEqual(["havola"])
   expect(fitsTemplate(fillTemplate(t, { havola: "https://app.fikryetakchilari.uz/anketa/3f9c0a1b2c3d4e5f60718293a4b5c6d7" }, "Ali Valiyev"), [toPattern(t)])).toBe(true)
+})
+
+// ─── 124: the hour ─────────────────────────────────────────────────────────────
+const tk = (s: string) => new Date(`2026-12-${s}:00+05:00`)
+test("advertising goes 09:00–18:00 Tashkent, later → the next 09:00; a reminder at any hour", () => {
+  for (const [at, go] of [["16T08:59", "16T09:00"], ["16T09:00", "16T09:00"], ["16T17:59", "16T17:59"], ["16T18:00", "17T09:00"], ["16T20:00", "17T09:00"], ["16T00:30", "16T09:00"]])
+    expect(nextSend("promo", tk(at)).toISOString()).toBe(tk(go).toISOString())
+  expect(nextSend("reminder", tk("16T20:00"))).toEqual(tk("16T20:00"))
+})
+test("what the history and the form say about the time", () => {
+  expect(queuedLabel("promo", tk("16T07:00").toISOString(), tk("16T08:00"))).toBe("Navbatda, 09:00 da ketadi")
+  expect(queuedLabel("promo", tk("17T09:00").toISOString(), tk("16T20:00"))).toBe("Navbatda, ertaga 09:00 da ketadi")
+  expect(queuedLabel("promo", tk("18T09:00").toISOString(), tk("16T20:00"))).toBe("Navbatda, 18.12 09:00 da ketadi")
+  expect(queuedLabel("promo", tk("16T17:00").toISOString(), tk("16T18:30"))).toBe("Navbatda, ertaga 09:00 da ketadi")   // a long send cut at 18:00
+  expect(queuedLabel("reminder", tk("16T20:00").toISOString(), tk("16T20:00"))).toBe("Navbatda, hozir ketadi")
+  expect(sendNote("promo", tk("16T10:00"), tk("16T10:00"))).toBe("Reklama SMS faqat 09:00–18:00 da ketadi.")
+  expect(sendNote("promo", tk("16T20:00"), tk("16T20:00"))).toBe("Reklama SMS faqat 09:00–18:00 da ketadi. Bu SMS ertaga 09:00 da ketadi.")
+  expect(sendNote("reminder", tk("16T20:00"), tk("16T20:00"))).toBe("Eslatma SMS istalgan soatda ketadi.")
 })

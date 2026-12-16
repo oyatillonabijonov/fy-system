@@ -1,4 +1,5 @@
-// SMS text helpers (083): length in SMS parts and the Eskiz template check.
+// SMS text helpers (083): length in SMS parts, the Eskiz template check, and the hour an SMS goes (124).
+import { tashkentClock, tashkentToday } from "@/lib/period"
 
 /** GSM-7 text: 160 chars in one SMS, 153 per part when longer; anything else (Cyrillic, ʻ) 70 / 67 */
 const GSM = /^[A-Za-z0-9 \r\n@£$¥èéùìòÇØøÅå_ÆæßÉ!"#¤%&'()*+,\-./:;<=>?¡ÄÖÑÜ§¿äöñüà^{}\\[~\]|€]*$/
@@ -50,3 +51,40 @@ export function fillTemplate(text: string, values: Record<string, string>, fullN
 }
 
 export const toPattern = (text: string): string => text.replace(BLANK, (_, k: string) => (k === "ism" ? "%w" : "%w{1,10}"))
+
+// ─── When it goes (124) ────────────────────────────────────────────────────────
+
+type Kind = "promo" | "reminder"
+const HOUR = 3_600_000, DAY = 24 * HOUR
+
+/** The database's sms_next_send: advertising only 09:00–18:00 Tashkent, later → the next 09:00; a reminder at any hour */
+export function nextSend(kind: Kind, at: Date): Date {
+  const local = at.getTime() + 5 * HOUR, time = local % DAY
+  if (kind === "reminder" || (time >= 9 * HOUR && time < 18 * HOUR)) return at
+  return new Date(local - time + (time < 9 * HOUR ? 0 : DAY) + 9 * HOUR - 5 * HOUR)
+}
+
+/** "09:00", "ertaga 09:00", "18.12 09:00" — as seen at `now` */
+function clockFrom(at: Date, now: Date): string {
+  const day = tashkentToday(at)
+  const d = day === tashkentToday(now) ? "" : day === tashkentToday(new Date(now.getTime() + DAY)) ? "ertaga " : `${day.slice(8)}.${day.slice(5, 7)} `
+  return d + tashkentClock(at)
+}
+
+/** Put off to a later hour or day (a queued one that goes right now isn't) */
+export const waits = (kind: Kind, sendAt: string, now = new Date()): boolean =>
+  nextSend(kind, new Date(Math.max(Date.parse(sendAt), now.getTime()))) > now
+
+/** A waiting SMS: "Navbatda, ertaga 09:00 da ketadi" */
+export function queuedLabel(kind: Kind, sendAt: string, now = new Date()): string {
+  const at = nextSend(kind, new Date(Math.max(Date.parse(sendAt), now.getTime())))
+  return at > now ? `Navbatda, ${clockFrom(at, now)} da ketadi` : "Navbatda, hozir ketadi"
+}
+
+/** The line under a send form; `at` = the picked time, or now */
+export function sendNote(kind: Kind | null, at: Date, now = new Date()): string {
+  if (!kind) return "Reklama SMS faqat 09:00–18:00 da ketadi, eslatma istalgan soatda."
+  if (kind === "reminder") return "Eslatma SMS istalgan soatda ketadi."
+  const go = nextSend(kind, at)
+  return `Reklama SMS faqat 09:00–18:00 da ketadi.${go.getTime() === at.getTime() ? "" : ` Bu SMS ${clockFrom(go, now)} da ketadi.`}`
+}

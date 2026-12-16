@@ -26,7 +26,7 @@ afterAll(async () => {
 })
 
 run("dry run: nothing queued, says so; a test number or live mode queues Eskiz's text to the colleague", async () => {
-  expect(await sendTestSms(sql!, seller, { template_id: tpl, staff_id: friend }, dry)).toEqual({ status: 200, body: { ok: true, dry: true, phone: "+998901110077" } })
+  expect(await sendTestSms(sql!, seller, { template_id: tpl, staff_id: friend }, dry)).toEqual({ status: 200, body: { ok: true, dry: true, phone: "+998901110077", send_at: null } })
   expect(await mine()).toHaveLength(0)
   expect((await sendTestSms(sql!, seller, { template_id: tpl, staff_id: friend }, { dryRun: true, testPhones: ["+998901110077"] })).body).toMatchObject({ ok: true, dry: false })
   expect((await sendTestSms(sql!, seller, { template_id: tpl, staff_id: friend }, live)).status).toBe(200)

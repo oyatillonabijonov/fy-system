@@ -47,21 +47,22 @@ export async function getTriggerTexts(pipelineId: string): Promise<TriggerText[]
   return data as TriggerText[]
 }
 
-/** "Sinov SMS": the text to a colleague's own phone; dry = the worker is in test mode and this number isn't on its list */
-export async function sendTestSms(v: { templateId: string; staffId: string }): Promise<{ dry: boolean; phone: string }> {
+/** "Sinov SMS": the text to a colleague's own phone; dry = the worker is in test mode and this number isn't on its list;
+ *  send_at = an advertising text waits for 09:00 (124) */
+export async function sendTestSms(v: { templateId: string; staffId: string }): Promise<{ dry: boolean; phone: string; send_at: string | null }> {
   const { data: { session } } = await supabase.auth.getSession()
   const res = await fetch(`${(import.meta.env.VITE_SUPABASE_URL as string).replace(/\/$/, "")}/hooks/triggers/test-sms`, {
     method: "POST", headers: { Authorization: `Bearer ${session?.access_token ?? ""}`, "Content-Type": "application/json" },
     body: JSON.stringify({ template_id: v.templateId, staff_id: v.staffId }),
   })
-  const j = (await res.json().catch(() => ({}))) as { error?: string; dry?: boolean; phone?: string }
+  const j = (await res.json().catch(() => ({}))) as { error?: string; dry?: boolean; phone?: string; send_at?: string | null }
   if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`)
-  return { dry: !!j.dry, phone: j.phone ?? "" }
+  return { dry: !!j.dry, phone: j.phone ?? "", send_at: j.send_at ?? null }
 }
 
 export type RunStatus = "pending" | "running" | "done" | "skipped" | "cancelled" | "failed" | "check"
 export interface TriggerRun {
-  id: number; status: RunStatus; reason: string | null; due_at: string; finished_at: string | null; result: { dry_run?: boolean } | null
+  id: number; status: RunStatus; reason: string | null; due_at: string; finished_at: string | null; result: { dry_run?: boolean; send_at?: string } | null
   trigger: { name: string; action: Trigger["action"] }; lead: { id: string; name: string } | null; participant: { full_name: string } | null
 }
 export const RUNS_PAGE = 20

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { eskizState, importText, mapStatus, sameText, sendingHours, toPattern } from "./sms"
+import { eskizState, importText, mapStatus, sameText, toPattern } from "./sms"
 
 test("Eskiz statuses map to ours", () => {
   expect(mapStatus("DELIVRD")).toBe("delivered")
@@ -9,24 +9,17 @@ test("Eskiz statuses map to ours", () => {
   expect(mapStatus("")).toBeNull()
 })
 
-test("sends only 9:00–21:00 Tashkent (UTC+5)", () => {
-  expect(sendingHours(new Date("2026-10-12T03:59:00Z"))).toBe(false) // 8:59
-  expect(sendingHours(new Date("2026-10-12T04:00:00Z"))).toBe(true)  // 9:00
-  expect(sendingHours(new Date("2026-10-12T15:59:00Z"))).toBe(true)  // 20:59
-  expect(sendingHours(new Date("2026-10-12T16:00:00Z"))).toBe(false) // 21:00
-})
-
 test("our template → Eskiz pattern: {ism} one word, other blanks up to 10 words", () => {
   expect(toPattern("Salom, {ism}! {sana} kuni")).toBe("Salom, %w! %w{1,10} kuni")
   expect(toPattern("Tayyor matn")).toBe("Tayyor matn")
 })
 
-test("Eskiz states: service = reminder, reklama = promo, the rest by name", () => {
-  expect(eskizState("service")).toEqual({ status: "approved", kind: "reminder" })
-  expect(eskizState("reklama")).toEqual({ status: "approved", kind: "promo" })
-  expect(eskizState("moderation")).toEqual({ status: "moderation", kind: null })
-  expect(eskizState("rejected")).toEqual({ status: "rejected", kind: null })
-  expect(eskizState("inproccess")).toEqual({ status: "moderation", kind: null })   // an unknown state is still waiting, not refused
+test("Eskiz states: service and reklama are both approved (which is advertising is ours to say), the rest by name", () => {
+  expect(eskizState("service")).toBe("approved")
+  expect(eskizState("reklama")).toBe("approved")
+  expect(eskizState("moderation")).toBe("moderation")
+  expect(eskizState("rejected")).toBe("rejected")
+  expect(eskizState("inproccess")).toBe("moderation")   // an unknown state is still waiting, not refused
 })
 
 test("an Eskiz template made on my.eskiz.uz becomes our text with named blanks", () => {

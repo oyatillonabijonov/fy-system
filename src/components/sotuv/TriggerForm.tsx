@@ -9,7 +9,7 @@ import { useEvents } from "@/hooks/useEvents"
 import { TASK_KINDS, type Pipeline, type Stage } from "@/lib/supabase/queries/sotuv"
 import { applyToExisting, type TextScope, type TriggerText } from "@/lib/supabase/queries/triggers"
 import { KIND_LABEL } from "@/lib/supabase/queries/sms"
-import { smsParts } from "@/lib/sms"
+import { queuedLabel, smsParts } from "@/lib/sms"
 import { formatDate } from "@/lib/format"
 import { LOSS_REASONS } from "@/lib/lossReason"
 import { confirmAction } from "@/lib/confirm"
@@ -395,6 +395,7 @@ function SmsCfg({ pipeline, cfg, onChange }: CfgProps & { pipeline: Pipeline }) 
     try {
       const r = await test.mutateAsync({ templateId: cfg.template_id!, staffId: to })
       if (r.dry) toast.info("Sinov rejimi yoqiq", `${r.phone} sinov raqamlari ro'yxatida yo'q — SMS yuborilmadi`)
+      else if (r.send_at) toast.info("Sinov SMS navbatda", `${r.phone} · ${queuedLabel("promo", r.send_at)}`)
       else toast.success("Sinov SMS yuborildi", r.phone)
     } catch (e) { toast.error("Sinov SMS ketmadi", errorDetail(e)) }
   }
@@ -440,7 +441,7 @@ function SmsCfg({ pipeline, cfg, onChange }: CfgProps & { pipeline: Pipeline }) 
       {picked && WARN[picked.scope] && <p className="flex gap-2 text-sm text-warning-text"><Warning size={16} className="shrink-0 mt-0.5" />{WARN[picked.scope]}</p>}
       <label className="flex items-start gap-2.5 text-base text-ink cursor-pointer pt-1">
         <input type="checkbox" checked={!!cfg.important} onChange={(e) => onChange({ important: e.target.checked })} className="mt-1 size-4 accent-[var(--ds-color-accent)]" />
-        <span>Muhim SMS<span className="block text-sm text-ink-muted">To'lov tasdig'i, tadbir eslatmasi kabi: kunlik va bitim chegarasiga kirmaydi</span></span>
+        <span>Muhim SMS<span className="block text-sm text-ink-muted">To'lov tasdig'i, tadbir eslatmasi kabi: kunlik va bitim chegarasiga kirmaydi. Reklama matni baribir faqat 09:00–18:00 da ketadi</span></span>
       </label>
       {cfg.template_id && (
         <div className="flex gap-2">

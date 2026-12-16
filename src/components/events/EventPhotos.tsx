@@ -17,7 +17,7 @@ const failedCount = (s: PhotosStatus) => s.failed.reduce((a, f) => a + f.n, 0)
 /** What became of the SMS, in one line */
 function smsLine(s: PhotosStatus): string {
   if (s.sent > 0) return "SMS to'lov qilgan ishtirokchilarga yuborildi."
-  if (s.waiting > 0) return "SMS navbatda, hozir ketadi."
+  if (s.waiting > 0) return "SMS navbatda, vaqti kelishi bilan ketadi (reklama matni faqat 09:00–18:00 da)."
   if (failedCount(s) > 0) return "SMS ketmadi, sabablari pastda."
   if (s.state === "expired") return "SMS bekor bo'ldi: rasmlar havolasi 14 kun ichida qo'yilmadi."
   if (!s.trigger) return `SMS sozlanmagan. Voronkaning Triggerlar sahifasida «Tadbir suratlari» shablonini qo'shing: to'lov qilgan ${s.recipients} kishiga havola o'zi ketadi.`

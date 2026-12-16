@@ -7,7 +7,7 @@ import { useAuth } from "@/context/AuthContext"
 import { useSendSmsTemplate, useSmsTemplates } from "@/hooks/useSms"
 import { useAnketaLink } from "@/hooks/useAnketa"
 import { KIND_LABEL } from "@/lib/supabase/queries/sms"
-import { blanks, fillTemplate, fitsTemplate, smsParts } from "@/lib/sms"
+import { blanks, fillTemplate, fitsTemplate, sendNote, smsParts } from "@/lib/sms"
 
 const FIELD = "w-full h-control-md px-3 rounded-control bg-surface border border-line text-base text-ink focus:outline-none focus:border-line-focus"
 
@@ -99,7 +99,7 @@ export function SmsSend({ clientId, clientName, optOut, onSent }: { clientId: st
           <PaperPlaneRight size={16} />{send.isPending ? "Yuborilmoqda…" : schedule ? "Rejalashtirish" : "SMS yuborish"}
         </button>
       </div>
-      <p className="text-xs text-ink-faint">SMS 9:00–21:00 oralig'ida ketadi; kechroq yuborilgani ertalab 9:00 da jo'naydi.</p>
+      <p className="text-xs text-ink-faint">{sendNote(t?.kind ?? null, schedule && later ? new Date(later) : new Date())}</p>
     </div>
   )
 }

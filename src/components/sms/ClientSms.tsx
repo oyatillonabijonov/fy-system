@@ -1,13 +1,14 @@
 import { useState } from "react"
-import { useSmsMessages, useSetSmsOptOut } from "@/hooks/useSms"
+import { useClientSms, useSetSmsOptOut } from "@/hooks/useSms"
 import { SmsSend } from "@/components/sms/SmsSend"
 import { SMS_STATUS } from "@/lib/supabase/queries/sms"
+import { queuedLabel } from "@/lib/sms"
 
 const when = (iso: string) => new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tashkent" })
 
 /** Mijozlar → client card → SMS: the "no promo" switch and every SMS sent to this client */
 export function ClientSms({ clientId, optOut, clientName, hasPhone }: { clientId: string; optOut: boolean; clientName: string; hasPhone: boolean }) {
-  const { data = [], isLoading } = useSmsMessages({ clientId })
+  const { data = [], isLoading } = useClientSms(clientId)
   const setOptOut = useSetSmsOptOut()
   const [on, setOn] = useState(optOut)   // the card holds a snapshot of the client
   return (
@@ -31,8 +32,8 @@ export function ClientSms({ clientId, optOut, clientName, hasPhone }: { clientId
         : <div className="flex flex-col gap-4 max-lg:gap-0 max-lg:rounded-surface max-lg:bg-surface-sunken max-lg:px-4">{data.map((m) => (
           <div key={m.id} className="flex flex-col gap-1 pb-3 max-lg:py-3 border-b border-line last:border-b-0">
             <div className="flex items-center justify-between gap-3 text-sm">
-              <span className="text-ink-muted tabular-nums whitespace-nowrap">{when(m.created_at)}</span>
-              <span className={`${SMS_STATUS[m.status].cls} shrink-0 whitespace-nowrap`} title={m.error ?? undefined}>{SMS_STATUS[m.status].label}</span>
+              <span className="text-ink-muted tabular-nums">{when(m.created_at)}{m.sent_at && when(m.sent_at) !== when(m.created_at) ? ` · ketdi ${when(m.sent_at)}` : ""}</span>
+              <span className={`${SMS_STATUS[m.status].cls} shrink-0 whitespace-nowrap`} title={m.error ?? undefined}>{m.status === "queued" ? queuedLabel(m.kind, m.send_at) : SMS_STATUS[m.status].label}</span>
             </div>
             <p className="text-base text-ink whitespace-pre-wrap">{m.text}</p>
           </div>

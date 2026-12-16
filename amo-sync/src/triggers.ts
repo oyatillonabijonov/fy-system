@@ -105,20 +105,23 @@ export async function sendTestSms(sql: Sql, uid: string, b: TestSms, sms: SmsSet
   const phone = smsSettings({ TRIGGER_SMS_TEST_PHONES: p?.phone ?? "" }).testPhones[0]   // the same +998 clean-up
   if (!phone) return no(400, "Xodimning telefon raqami yo'q")
   const dry = sms.dryRun && !sms.testPhones.includes(phone)
+  let sendAt: string | null = null   // set when an advertising text waits for 09:00
   if (!dry) {
     const ok = await sql.begin(async (tx) => {
       await tx`select pg_advisory_xact_lock(hashtext(${"test_sms:" + uid}))`
       const [{ n }] = await tx<{ n: number }[]>`
         select count(*)::int as n from sms_campaigns where created_by = ${uid} and any_hour and trigger_run_id is null and created_at > now() - interval '1 hour'`
       if (n >= TEST_PER_HOUR) return false
-      const [c] = await tx<{ id: string }[]>`insert into sms_campaigns (kind, text, created_by, template_id, any_hour) values (${t.kind}, ${t.pattern}, ${uid}, ${t.id}, true) returning id`
+      const [c] = await tx<{ id: string; at: string | null }[]>`insert into sms_campaigns (kind, text, created_by, template_id, any_hour) values (${t.kind}, ${t.pattern}, ${uid}, ${t.id}, true)
+        returning id, case when send_at > now() then to_json(send_at) #>> '{}' end as at`
+      sendAt = c.at
       await tx`insert into sms_messages (campaign_id, phone, text) values (${c.id}, ${phone}, ${t.pattern})`
       await tx`select pg_notify('sms_outbox', ${c.id})`
       return true
     })
     if (!ok) return no(429, `Soatiga ko'pi bilan ${TEST_PER_HOUR} ta sinov SMS`)
   }
-  return { status: 200, body: { ok: true, dry, phone } }
+  return { status: 200, body: { ok: true, dry, phone, send_at: sendAt } }
 }
 
 /** POST /hooks/triggers/test-sms {template_id, staff_id} — the browser's session */
