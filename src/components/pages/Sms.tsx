@@ -8,7 +8,7 @@ import {
   useHideSmsTemplate, useSetSmsTemplateTag, useSetSmsTemplateKind, useDeleteSmsTemplate, useSyncSmsTemplates, useSendSmsTemplate, useSmsCampaigns, useSmsMessages, useCancelSmsCampaign,
 } from "@/hooks/useSms"
 import { SMS_STATUS, TEMPLATE_STATUS, KIND_LABEL, type SmsCampaign, type SmsKind, type SmsTemplate } from "@/lib/supabase/queries/sms"
-import { blanks, fillTemplate, fitsTemplate, nextSend, queuedLabel, sendNote, smsParts, waits } from "@/lib/sms"
+import { blanks, CLIENT_BLANKS, fillTemplate, fitsTemplate, nextSend, queuedLabel, sendNote, smsParts, waits } from "@/lib/sms"
 import { useAuth } from "@/context/AuthContext"
 import { formatPhone } from "@/lib/format"
 import { confirmAction } from "@/lib/confirm"
@@ -91,6 +91,8 @@ function Compose({ onSent, onTemplates }: { onSent: () => void; onTemplates: () 
   const preview = t ? fillTemplate(t.text, values, sample) : ""
   const { parts } = smsParts(preview)
   const fits = !t?.pattern || missing || fitsTemplate(preview, [t.pattern])
+  // a person's own sum typed once would go to everyone
+  const sumToMany = sendable > 1 && keys.some((k) => k === "tolangan_summa" || k === "qoldiq_summa")
   const allVisible = visible.length > 0 && visible.every((p) => picked.has(p.id))
 
   const toggle = (id: string) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
@@ -101,7 +103,7 @@ function Compose({ onSent, onTemplates }: { onSent: () => void; onTemplates: () 
   })
 
   const note = sendNote(t?.kind ?? null, schedule && later ? new Date(later) : new Date())
-  const ready = !!t && !missing && fits && sendable > 0 && !send.isPending && (!schedule || !!later)
+  const ready = !!t && !missing && fits && !sumToMany && sendable > 0 && !send.isPending && (!schedule || !!later)
   const sendLabel = send.isPending ? "Yuborilmoqda…" : !t ? "Shablonni tanlang" : sendable ? `${sendable} ta mijozga ${schedule ? "rejalashtirish" : "yuborish"}` : "Mijozlarni tanlang"
 
   async function submit() {
@@ -141,6 +143,7 @@ function Compose({ onSent, onTemplates }: { onSent: () => void; onTemplates: () 
           </label>
         ))}
         {keys.length > 0 && <p className="-mt-2 text-xs text-ink-faint">Bo'sh joylarga yozilgan qiymat hamma oluvchilarga bir xil ketadi; mijoz ismi faqat {"{ism}"} o'rniga o'zi qo'yiladi.</p>}
+        {sumToMany && <p className="-mt-1 text-sm text-danger-text">Bu matnda mijozning o'z summasi bor, uni ko'pchilikka bir xil yuborib bo'lmaydi. Bitta mijozga yuboring yoki trigger orqali yuboring.</p>}
         {!fits && <p className="-mt-1 text-sm text-danger-text">Matn Eskiz tasdiqlagan shablonga mos kelmayapti — qiymatlarni tekshiring, aks holda SMS yetib bormaydi.</p>}
 
         {t && (
@@ -349,11 +352,11 @@ function TemplateEditor({ template, onClose }: { template: SmsTemplate | null; o
   const area = useRef<HTMLTextAreaElement>(null)
   const { parts } = smsParts(fillTemplate(text, {}, "Abdurahmon"))
   const ok = !!title.trim() && !!text.trim() && !save.isPending
-  const insertName = () => {
+  const insert = (what: string) => {
     const el = area.current
     const at = el?.selectionStart ?? text.length
-    setText(text.slice(0, at) + "{ism}" + text.slice(el?.selectionEnd ?? at))
-    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at + 5, at + 5) })
+    setText(text.slice(0, at) + what + text.slice(el?.selectionEnd ?? at))
+    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at + what.length, at + what.length) })
   }
   const run = (submit: boolean) => save.mutate({ id: template?.id, title: title.trim(), text, submit }, { onSuccess: onClose })
   return (
@@ -373,10 +376,13 @@ function TemplateEditor({ template, onClose }: { template: SmsTemplate | null; o
           <span className={LABEL}>Matn</span>
           <textarea ref={area} rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder="Assalomu alaykum, {ism}! {sana} kuni kutib qolamiz." className={`${INPUT} resize-y`} />
         </label>
-        <div className="flex items-center justify-between gap-2 text-sm text-ink-muted">
-          <button type="button" onClick={insertName} className="h-8 px-3 rounded-full bg-surface-sunken text-ink hover:bg-mute-ghost-hover">+ {"{ism}"}</button>
-          <span className="tabular-nums">{text.length} belgi · {parts} SMS{blanks(text).length ? ` · bo'sh joylar: ${blanks(text).join(", ")}` : ""}</span>
+        <div className="flex flex-wrap gap-1.5 text-sm">
+          {Object.entries(CLIENT_BLANKS).map(([k, label]) => (
+            <button key={k} type="button" onClick={() => insert(`{${k}}`)} title={`{${k}}`} className="h-8 px-3 rounded-full bg-surface-sunken text-ink hover:bg-mute-ghost-hover">+ {label}</button>
+          ))}
         </div>
+        <p className="text-sm text-ink-muted">Trigger yuborgan SMS'da bu joylarga mijozning o'z ma'lumoti qo'yiladi. Qo'lda yuborishda faqat ism o'zi qo'yiladi, qolganini yozib berasiz.</p>
+        <span className="text-sm text-ink-muted tabular-nums">{text.length} belgi · {parts} SMS{blanks(text).length ? ` · bo'sh joylar: ${blanks(text).join(", ")}` : ""}</span>
       </div>
     </Sheet>
   )

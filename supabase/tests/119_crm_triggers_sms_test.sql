@@ -15,10 +15,10 @@ INSERT INTO public.sms_templates (id, title, text, status, kind, eskiz_id, hidde
   ('71190000-0000-0000-0000-000000000001', 't1',  E'Afsus, sizga bog''lana olmadik :(\nQayta aloqaga chiqing', 'approved', 'reminder', 911901, false),
   ('71190000-0000-0000-0000-000000000011', 't1b', E'Afsus,  sizga bog''lana olmadik :( Qayta aloqaga chiqing ', 'approved', 'promo', 911902, false),
   ('71190000-0000-0000-0000-000000000002', 't2',  'Ikkinchi marta bog''lana olmadik', 'approved', 'promo', 911903, false),
-  ('71190000-0000-0000-0000-000000000003', 't3',  '{ism}, sizni kutamiz', 'approved', 'reminder', 911904, false),
+  ('71190000-0000-0000-0000-000000000003', 't3',  '{matn1}, sizni kutamiz', 'approved', 'reminder', 911904, false),
   ('71190000-0000-0000-0000-000000000004', 't4',  'Yashirin matn', 'approved', 'reminder', 911905, true),
   ('71190000-0000-0000-0000-000000000005', 't5',  'Qoralama', 'draft', NULL, NULL, false);
-UPDATE public.sms_templates SET pattern = replace(text, '{ism}', '%w') WHERE status = 'approved' AND id::text LIKE '7119%';
+UPDATE public.sms_templates SET pattern = replace(text, '{matn1}', '%w') WHERE status = 'approved' AND id::text LIKE '7119%';
 
 GRANT USAGE ON SCHEMA public TO authenticated;
 SET ROLE authenticated;
@@ -149,7 +149,7 @@ BEGIN
   x := public.crm_trigger_execute((SELECT max(id) FROM public.crm_trigger_runs WHERE lead_id = 'b1190000-0000-0000-0000-000000000004'), false, '{}');
   IF x->>'reason' IS DISTINCT FROM 'Shablon yaroqsiz' THEN RAISE EXCEPTION 'TEST 2.3 FAILED (hidden): %', x; END IF;
   x := pg_temp.go('44', 'a4', false);
-  IF x->>'reason' IS DISTINCT FROM 'Shablon yaroqsiz' THEN RAISE EXCEPTION 'TEST 2.3 FAILED ({ism}): %', x; END IF;
+  IF x->>'reason' IS DISTINCT FROM 'Shablon yaroqsiz' THEN RAISE EXCEPTION 'TEST 2.3 FAILED (a blank nobody can fill): %', x; END IF;
 
   -- 4. phone and opt-out
   x := pg_temp.go('05', 'a3', false);

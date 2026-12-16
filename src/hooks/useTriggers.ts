@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { SOTUV_KEY } from "@/hooks/useSotuv"
 import {
-  applyToExisting, getTriggerRuns, getTriggers, getTriggerTexts, patchTrigger, saveTrigger, sendTestSms, setPipelineTriggers,
+  applyToExisting, getSmsPreview, getTriggerRuns, getTriggers, getTriggerTexts, patchTrigger, saveTrigger, sendTestSms, setPipelineTriggers,
 } from "@/lib/supabase/queries/triggers"
 
 // Under SOTUV_KEY: LiveSync's "crm_triggers" refetches the section when a colleague edits
@@ -11,6 +11,8 @@ export const useTriggers = (pipelineId: string | null) =>
   useQuery({ queryKey: [...KEY, pipelineId], queryFn: () => getTriggers(pipelineId!), enabled: !!pipelineId, refetchOnMount: true })
 export const useTriggerTexts = (pipelineId: string, on: boolean) =>
   useQuery({ queryKey: [...KEY, "texts", pipelineId], queryFn: () => getTriggerTexts(pipelineId), enabled: on, refetchOnMount: true })
+export const useSmsPreview = (pipelineId: string, templateId: string | undefined) =>
+  useQuery({ queryKey: [...KEY, "preview", pipelineId, templateId], queryFn: () => getSmsPreview(pipelineId, templateId!), enabled: !!templateId, refetchOnMount: true })
 export const useTriggerRuns = (pipelineId: string, page: number, on: boolean) =>
   useQuery({ queryKey: [...KEY, "runs", pipelineId, page], queryFn: () => getTriggerRuns(pipelineId, page), enabled: on, refetchOnMount: true, refetchInterval: 30_000 })
 

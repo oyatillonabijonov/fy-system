@@ -47,13 +47,21 @@ export async function getTriggerTexts(pipelineId: string): Promise<TriggerText[]
   return data as TriggerText[]
 }
 
+/** "Namuna" (125): the text with a real bitim's data in its blanks; examples = the blanks that bitim has nothing for */
+export interface SmsPreview { text: string; lead: string | null; examples: string[] }
+export async function getSmsPreview(pipelineId: string, templateId: string): Promise<SmsPreview> {
+  const { data, error } = await db.rpc("trigger_sms_preview", { p_pipeline: pipelineId, p_template: templateId })
+  if (error) throw error
+  return data as SmsPreview
+}
+
 /** "Sinov SMS": the text to a colleague's own phone; dry = the worker is in test mode and this number isn't on its list;
  *  send_at = an advertising text waits for 09:00 (124) */
-export async function sendTestSms(v: { templateId: string; staffId: string }): Promise<{ dry: boolean; phone: string; send_at: string | null }> {
+export async function sendTestSms(v: { templateId: string; staffId: string; pipelineId: string }): Promise<{ dry: boolean; phone: string; send_at: string | null }> {
   const { data: { session } } = await supabase.auth.getSession()
   const res = await fetch(`${(import.meta.env.VITE_SUPABASE_URL as string).replace(/\/$/, "")}/hooks/triggers/test-sms`, {
     method: "POST", headers: { Authorization: `Bearer ${session?.access_token ?? ""}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ template_id: v.templateId, staff_id: v.staffId }),
+    body: JSON.stringify({ template_id: v.templateId, staff_id: v.staffId, pipeline_id: v.pipelineId }),
   })
   const j = (await res.json().catch(() => ({}))) as { error?: string; dry?: boolean; phone?: string; send_at?: string | null }
   if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`)

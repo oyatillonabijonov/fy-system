@@ -2,14 +2,14 @@ import { useState, type ReactNode } from "react"
 import { ArrowClockwise, MagnifyingGlass, Warning } from "@phosphor-icons/react"
 import { Sheet } from "@/components/ui/Sheet"
 import { INPUT, LABEL } from "@/components/moliya/PaymentActionModals"
-import { useApplyToExisting, usePatchTrigger, useSaveTrigger, useSendTestSms, useTriggerTexts } from "@/hooks/useTriggers"
+import { useApplyToExisting, usePatchTrigger, useSaveTrigger, useSendTestSms, useSmsPreview, useTriggerTexts } from "@/hooks/useTriggers"
 import { useSetSmsTemplateTag, useSyncSmsTemplates } from "@/hooks/useSms"
 import { useUsers } from "@/hooks/useUsers"
 import { useEvents } from "@/hooks/useEvents"
 import { TASK_KINDS, type Pipeline, type Stage } from "@/lib/supabase/queries/sotuv"
 import { applyToExisting, type TextScope, type TriggerText } from "@/lib/supabase/queries/triggers"
 import { KIND_LABEL } from "@/lib/supabase/queries/sms"
-import { queuedLabel, smsParts } from "@/lib/sms"
+import { CLIENT_BLANKS, queuedLabel, smsParts } from "@/lib/sms"
 import { formatDate } from "@/lib/format"
 import { LOSS_REASONS } from "@/lib/lossReason"
 import { confirmAction } from "@/lib/confirm"
@@ -381,6 +381,7 @@ function SmsCfg({ pipeline, cfg, onChange }: CfgProps & { pipeline: Pipeline }) 
   const [to, setTo] = useState("")
   const s = q.trim().toLowerCase()
   const picked = texts.find((t) => cfg.template_id && t.ids.includes(cfg.template_id))
+  const { data: sample } = useSmsPreview(pipeline.id, picked?.id)
   // the chosen text stays on top whatever the tab, so an open trigger always shows what it sends
   const rest = texts.filter((t) => t !== picked && (tab === "all" || t.scope === tab) && (!s || t.text.toLowerCase().includes(s)))
   const shown = picked ? [picked, ...rest] : rest
@@ -393,7 +394,7 @@ function SmsCfg({ pipeline, cfg, onChange }: CfgProps & { pipeline: Pipeline }) 
   }
   async function sendTest() {
     try {
-      const r = await test.mutateAsync({ templateId: cfg.template_id!, staffId: to })
+      const r = await test.mutateAsync({ templateId: cfg.template_id!, staffId: to, pipelineId: pipeline.id })
       if (r.dry) toast.info("Sinov rejimi yoqiq", `${r.phone} sinov raqamlari ro'yxatida yo'q — SMS yuborilmadi`)
       else if (r.send_at) toast.info("Sinov SMS navbatda", `${r.phone} · ${queuedLabel("promo", r.send_at)}`)
       else toast.success("Sinov SMS yuborildi", r.phone)
@@ -416,7 +417,7 @@ function SmsCfg({ pipeline, cfg, onChange }: CfgProps & { pipeline: Pipeline }) 
       )}
       <div role="radiogroup" aria-label="SMS matni" className="flex flex-col gap-2 max-h-[38vh] sm:max-h-80 overflow-y-auto overscroll-contain">
         {isLoading ? <p className="py-6 text-center text-ink-muted">Yuklanmoqda…</p>
-          : shown.length === 0 ? <p className="py-6 text-center text-sm text-ink-muted">{texts.length === 0 ? "Tasdiqlangan, o'zgaruvchisiz matn yo'q. SMS → Shablonlar'da qo'shing." : "Bu bo'limda matn yo'q"}</p>
+          : shown.length === 0 ? <p className="py-6 text-center text-sm text-ink-muted">{texts.length === 0 ? "Tasdiqlangan matn yo'q. SMS → Shablonlar'da qo'shing." : "Bu bo'limda matn yo'q"}</p>
           : shown.map((t) => {
             const on = t === picked
             const { parts } = smsParts(t.text)
@@ -429,6 +430,13 @@ function SmsCfg({ pipeline, cfg, onChange }: CfgProps & { pipeline: Pipeline }) 
             )
           })}
       </div>
+      {picked && sample && (
+        <div className="rounded-control bg-surface-sunken p-3 flex flex-col gap-1">
+          <span className="text-sm text-ink-muted">Namuna{sample.lead ? ` · ${sample.lead} bitimi` : ""} · {smsParts(sample.text).parts} SMS</span>
+          <span className="text-base text-ink whitespace-pre-line break-words">{sample.text}</span>
+          {sample.examples.length > 0 && <span className="text-sm text-warning-text">Misol uchun qo'yildi: {sample.examples.map((k) => CLIENT_BLANKS[k] ?? k).join(", ")}. Haqiqiy bitimda bu ma'lumot bo'lmasa, SMS ketmaydi</span>}
+        </div>
+      )}
       {cfg.template_id && !picked && !isLoading && <p className="flex gap-2 text-sm text-danger-text"><Warning size={16} className="shrink-0 mt-0.5" />Tanlangan matn endi yaroqsiz (yashirilgan yoki tasdig'i olingan). Boshqasini tanlang.</p>}
       {picked && (
         <select aria-label="Tanlangan matnning tadbir belgisi" value={picked.is_general ? "general" : picked.event_id ?? ""}

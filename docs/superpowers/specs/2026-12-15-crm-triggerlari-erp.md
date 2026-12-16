@@ -221,7 +221,7 @@ Bir vaqtda ikki va undan ko'p tadbir sotilishi mumkin. Har mijozga o'z tadbirini
 - Voronka tadbirga bog'lanmagan bo'lsa, "Hammasi" ochiladi va tadbirga bog'lash taklif qilinadi.
 - Tadbir sanasi o'tgach voronkaning SMS triggerlari o'zi to'xtaydi. Mustasno: "tadbirdan keyin" voqeasi, hamda "Muvaffaqiyatsiz" bosqichida "Umumiy" yoki hali o'tmagan tadbir belgisi bor matnlar.
 - "Sinov SMS" matnni tanlangan xodim raqamiga yuboradi.
-- Matn Eskiz'dagi asl nusxadan o'zgartirilmasdan, qator tashlashlari bilan yuboriladi. Ism yoki o'zgaruvchi qo'shilmaydi: matn moderatsiyadan o'tgan nusxa bilan bir xil bo'lishi kerak.
+- Matn Eskiz'dagi asl nusxadan o'zgartirilmasdan, qator tashlashlari bilan yuboriladi. Ism yoki o'zgaruvchi qo'shilmaydi: matn moderatsiyadan o'tgan nusxa bilan bir xil bo'lishi kerak. (2026-12-16 dan: matnda {ism}, {tadbir}, {tadbir_sana}, {tolangan_summa}, {qoldiq_summa} bo'lishi mumkin. Eskiz ularni bo'sh joy (%w{1,10}) bilan tasdiqlaydi, trigger mijozning ma'lumotini qo'yadi; ma'lumot yetishmasa SMS ketmaydi.)
 
 Eskiz API (amaldagi hujjatidan tekshirib ol): manzil `https://notify.eskiz.uz/api`, token `/auth/login`, yuborish `/message/sms/send`, yuboruvchi `4546`. Matnlar ro'yxatini olish yo'lini rasmiy hujjatdan top. Agar API tasdiqlangan matnlar ro'yxatini bermasa, to'xtab, shuni ayt.
 
