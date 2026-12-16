@@ -87,7 +87,7 @@ export function startTriggers(sql: Sql): void {
 // ─── "Sinov SMS" (the trigger form): the approved text to a colleague's own phone ───
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type" }
-type TestSms = { template_id?: string; staff_id?: string }
+type TestSms = { template_id?: string; staff_id?: string; pipeline_id?: string }
 type Answer = { status: number; body: Record<string, unknown> }
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const TEST_PER_HOUR = 5   // every SMS costs money, and a colleague can write any number into their profile
@@ -97,10 +97,16 @@ export async function sendTestSms(sql: Sql, uid: string, b: TestSms, sms: SmsSet
   const [me] = await sql<{ ok: boolean }[]>`select public.has_permission(${uid}, 'sotuv-crmn') as ok`
   if (!me?.ok) return no(403, "Ruxsat yo'q")
   if (!UUID.test(b?.template_id ?? "") || !UUID.test(b?.staff_id ?? "")) return no(400, "Matn va xodimni tanlang")
-  const [t] = await sql<{ id: string; pattern: string; kind: string }[]>`
-    select id, pattern, kind from sms_templates
-    where id = ${b.template_id!} and status = 'approved' and not hidden and kind is not null and pattern is not null and pattern !~ '%w|%d'`
+  const [t] = await sql<{ id: string; kind: string }[]>`
+    select id, kind from sms_templates
+    where id = ${b.template_id!} and status = 'approved' and not hidden and kind is not null and crm_sms_usable(text, pattern)`
   if (!t) return no(400, "Shablon yaroqsiz")
+  // 125: exactly the form's "Namuna" (a real bitim of the voronka in the blanks); it reads as the person asking
+  const text = await sql.begin(async (tx) => {
+    await tx`select set_config('request.jwt.claim.sub', ${uid}, true), set_config('request.jwt.claims', ${JSON.stringify({ sub: uid })}, true)`
+    const [r] = await tx<{ text: string }[]>`select trigger_sms_preview(${UUID.test(b.pipeline_id ?? "") ? b.pipeline_id! : null}, ${t.id}) ->> 'text' as text`
+    return r.text
+  })
   const [p] = await sql<{ phone: string | null }[]>`select phone from profiles where id = ${b.staff_id!} and is_active`
   const phone = smsSettings({ TRIGGER_SMS_TEST_PHONES: p?.phone ?? "" }).testPhones[0]   // the same +998 clean-up
   if (!phone) return no(400, "Xodimning telefon raqami yo'q")
@@ -112,10 +118,10 @@ export async function sendTestSms(sql: Sql, uid: string, b: TestSms, sms: SmsSet
       const [{ n }] = await tx<{ n: number }[]>`
         select count(*)::int as n from sms_campaigns where created_by = ${uid} and any_hour and trigger_run_id is null and created_at > now() - interval '1 hour'`
       if (n >= TEST_PER_HOUR) return false
-      const [c] = await tx<{ id: string; at: string | null }[]>`insert into sms_campaigns (kind, text, created_by, template_id, any_hour) values (${t.kind}, ${t.pattern}, ${uid}, ${t.id}, true)
+      const [c] = await tx<{ id: string; at: string | null }[]>`insert into sms_campaigns (kind, text, created_by, template_id, any_hour) values (${t.kind}, ${text}, ${uid}, ${t.id}, true)
         returning id, case when send_at > now() then to_json(send_at) #>> '{}' end as at`
       sendAt = c.at
-      await tx`insert into sms_messages (campaign_id, phone, text) values (${c.id}, ${phone}, ${t.pattern})`
+      await tx`insert into sms_messages (campaign_id, phone, text) values (${c.id}, ${phone}, ${text})`
       await tx`select pg_notify('sms_outbox', ${c.id})`
       return true
     })
@@ -124,7 +130,7 @@ export async function sendTestSms(sql: Sql, uid: string, b: TestSms, sms: SmsSet
   return { status: 200, body: { ok: true, dry, phone, send_at: sendAt } }
 }
 
-/** POST /hooks/triggers/test-sms {template_id, staff_id} — the browser's session */
+/** POST /hooks/triggers/test-sms {template_id, staff_id, pipeline_id} — the browser's session */
 export async function handleTriggers(req: Request, sql: Sql): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
   if (req.method !== "POST") return new Response("method not allowed", { status: 405, headers: CORS })

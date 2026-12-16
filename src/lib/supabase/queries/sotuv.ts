@@ -23,6 +23,10 @@ export interface Stage {
   tg_template_id?: string | null
   /** 121: moving a bitim here asks what the call gave (lib/callResult.ts) */
   ask_call_result?: boolean
+  /** 125: moving a bitim here asks when the next step is (lib/nextStep.ts) and opens this task then */
+  ask_next_step: boolean
+  next_step_question: string
+  next_step_task: string
 }
 
 export type TaskKind = "call" | "meeting" | "email" | "other"
@@ -86,7 +90,7 @@ export interface SalesTask {
 
 export interface FeedNote {
   id: string
-  kind: "note" | "created" | "stage" | "lead" | "merged" | "trigger" | "call_result"   // lead = a form request (073); trigger = a CRM trigger acted (118)
+  kind: "note" | "created" | "stage" | "lead" | "merged" | "trigger" | "call_result" | "next_step"   // lead = a form request (073); trigger = a CRM trigger acted (118)
   text: string
   created_at: string
   created_by: string | null
@@ -117,7 +121,7 @@ export async function getPipelines(): Promise<Pipeline[]> {
 }
 
 export async function getStages(pipelineId: string): Promise<Stage[]> {
-  const { data, error } = await db.from("crm_stages").select("id, pipeline_id, name, color, sort_order, is_won, is_lost, tg_template_id, ask_call_result")
+  const { data, error } = await db.from("crm_stages").select("id, pipeline_id, name, color, sort_order, is_won, is_lost, tg_template_id, ask_call_result, ask_next_step, next_step_question, next_step_task")
     .eq("pipeline_id", pipelineId).order("sort_order")
   if (error) throw error
   return data as Stage[]
@@ -198,10 +202,9 @@ export async function deletePipeline(id: string): Promise<void> {
   if (error) throw error.code === "23503" ? new Error("Voronkada bitimlar bor — avval ularni boshqa voronkaga o'tkazing") : error
 }
 
-export async function saveStage(s: Partial<Stage> & { pipeline_id: string }): Promise<void> {
-  const { error } = s.id
-    ? await db.from("crm_stages").update({ name: s.name, color: s.color, sort_order: s.sort_order, tg_template_id: s.tg_template_id ?? null, ask_call_result: s.ask_call_result ?? false }).eq("id", s.id)
-    : await db.from("crm_stages").insert(s)
+/** An update writes only the given fields: two quick edits of one row must not undo each other */
+export async function saveStage({ id, ...s }: Partial<Stage> & { pipeline_id: string }): Promise<void> {
+  const { error } = id ? await db.from("crm_stages").update(s).eq("id", id) : await db.from("crm_stages").insert(s)
   if (error) throw error
 }
 
@@ -267,6 +270,12 @@ export async function updateLead(id: string, patch: LeadPatch): Promise<void> {
 export async function saveCallResult(id: string, r: CallAnswer, stageId?: string): Promise<void> {
   const args = { p_lead: id, p_answer: r.answer, p_next_call_at: r.answer === "later" ? r.nextAt : null, p_note: r.answer === "later" ? r.note || null : null }
   const { error } = stageId ? await db.rpc("move_lead_with_call_result", { ...args, p_stage: stageId }) : await db.rpc("record_call_result", args)
+  if (error) throw error
+}
+
+/** 125: the next step's time — its task is opened; with `stageId` the bitim moves there in the same transaction */
+export async function setNextStep(id: string, at: string, stageId?: string): Promise<void> {
+  const { error } = await db.rpc("set_next_step", { p_lead: id, p_at: at, p_stage: stageId ?? null })
   if (error) throw error
 }
 

@@ -1,10 +1,11 @@
 import { attributionRows } from "@/lib/attribution"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
-import { ArrowLeft, Phone, PhoneIncoming, PhoneOutgoing, Trash, PaperPlaneRight, ArrowsLeftRight, Sparkle, CheckCircle, NotePencil, Tray, ChatCircleText, Copy, TelegramLogo, Lightning } from "@phosphor-icons/react"
+import { ArrowLeft, Phone, PhoneIncoming, PhoneOutgoing, Trash, PaperPlaneRight, ArrowsLeftRight, Sparkle, CheckCircle, NotePencil, Tray, ChatCircleText, Copy, TelegramLogo, Lightning, CalendarCheck } from "@phosphor-icons/react"
 import { useAuth } from "@/context/AuthContext"
 import { useUsers } from "@/hooks/useUsers"
 import { CallResultButton } from "@/components/sotuv/CallResultButton"
+import { NextStepButton } from "@/components/sotuv/NextStepButton"
 import { useLead, useStages, usePipelines, useNotes, useLeadTasks, useUpdateLead, useDeleteLead, useAddNote, useDeleteNote, useAddTask, useLeadCalls, useRenameClient, SOTUV_KEY } from "@/hooks/useSotuv"
 import { useQueryClient } from "@tanstack/react-query"
 import { SOURCES, TASK_KINDS, kindLabel, toDue, getStages, subscribeLeadCalls, type Call, type FeedNote, type Lead, type SalesTask, type Stage, type TaskKind } from "@/lib/supabase/queries/sotuv"
@@ -17,6 +18,7 @@ import { DoneButton, TaskDone } from "@/components/sotuv/SalesTasks"
 import { confirmAction } from "@/lib/confirm"
 import { askLossReason, LOSS_REASONS } from "@/lib/lossReason"
 import { askCallResult, type CallAnswer } from "@/lib/callResult"
+import { askNextStep } from "@/lib/nextStep"
 import { useEvents, useParticipants } from "@/hooks/useEvents"
 import { EnrollParticipantModal } from "@/components/events/EnrollParticipantModal"
 import { useMedia } from "@/hooks/useMedia"
@@ -78,11 +80,15 @@ function LeadView({ lead }: { lead: Lead }) {
   const stage = stages.find((s) => s.id === lead.stage_id)
   const openStages = stages.filter((s) => !s.is_won && !s.is_lost)
   async function save(patch: Parameters<typeof update.mutate>[0]["patch"], to = stages.find((s) => s.id === patch.stage_id)) {
-    let call: CallAnswer | undefined
+    let call: CallAnswer | undefined, nextAt: string | undefined
     if (patch.stage_id && patch.stage_id !== lead.stage_id && to?.ask_call_result) {
       const r = await askCallResult(`Bitim «${to.name}» bosqichiga o'tkazilmoqda`)
       if (!r) return
       call = r
+    }
+    if (patch.stage_id && patch.stage_id !== lead.stage_id && to?.ask_next_step) {
+      nextAt = await askNextStep(to, `Bitim «${to.name}» bosqichiga o'tkazilmoqda`) ?? undefined
+      if (!nextAt) return
     }
     if (patch.stage_id && patch.stage_id !== lead.stage_id && to?.is_lost) {
       const loss_reason = await askLossReason()
@@ -90,7 +96,7 @@ function LeadView({ lead }: { lead: Lead }) {
       patch = { ...patch, loss_reason }
     }
     const moved = patch.stage_id && patch.stage_id !== lead.stage_id ? patch.stage_id : null
-    update.mutate({ id: lead.id, patch, call }, { onSuccess: () => { if (moved && call?.answer !== "later") void offerStageTelegram(lead.id, moved) } })
+    update.mutate({ id: lead.id, patch, call, nextAt }, { onSuccess: () => { if (moved && call?.answer !== "later") void offerStageTelegram(lead.id, moved) } })
   }
 
   async function movePipeline(pid: string) {
@@ -130,6 +136,7 @@ function LeadView({ lead }: { lead: Lead }) {
               </optgroup>
             </select>
             {stage?.ask_call_result && <CallResultButton lead={lead} className="w-full h-control-md px-4 gap-2 text-base font-medium bg-surface hover:bg-mute-ghost-hover" />}
+            {stage?.ask_next_step && <NextStepButton lead={lead} stage={stage} className="w-full h-control-md px-4 gap-2 text-base font-medium bg-surface hover:bg-mute-ghost-hover" />}
             {stage?.is_lost && (
               <LossReasonSelect value={lead.loss_reason} onPick={(r) => save({ loss_reason: r })} className={FIELD} />
             )}
@@ -337,7 +344,7 @@ function NoteItem({ note, canDelete, onDelete }: { note: FeedNote; canDelete: bo
     )
   }
   if (note.kind !== "note") {
-    const Icon = note.kind === "stage" ? ArrowsLeftRight : note.kind === "trigger" ? Lightning : note.kind === "call_result" ? Phone : Sparkle
+    const Icon = note.kind === "stage" ? ArrowsLeftRight : note.kind === "trigger" ? Lightning : note.kind === "call_result" ? Phone : note.kind === "next_step" ? CalendarCheck : Sparkle
     return (
       <div className="flex items-center gap-2 max-lg:gap-3 py-1.5 text-sm text-ink-muted">
         <span className="flex w-4 max-lg:w-7 max-lg:h-7 max-lg:items-center max-lg:rounded-full max-lg:bg-card justify-center shrink-0"><Icon size={16} /></span>
@@ -672,6 +679,7 @@ function LeadMobile(p: MobileProps) {
           ))}
         </div>
         {stage?.ask_call_result && <CallResultButton lead={lead} className="mt-3 w-full h-12 px-4 gap-2 text-base font-medium bg-fill active:opacity-80" />}
+        {stage?.ask_next_step && <NextStepButton lead={lead} stage={stage} className="mt-3 w-full h-12 px-4 gap-2 text-base font-medium bg-fill active:opacity-80" />}
         {stage?.is_lost && (
           <LossReasonSelect value={lead.loss_reason} onPick={(r) => save({ loss_reason: r })}
             className="mt-2 w-full h-12 px-4 rounded-control bg-surface-sunken text-base text-ink focus:outline-none" />

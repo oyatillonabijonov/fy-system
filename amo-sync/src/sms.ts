@@ -185,9 +185,10 @@ export async function drain(sql: Sql, at: string | null = null): Promise<void> {
           // a batch takes minutes: 18:00 may have passed, the bitim may have moved on
           const [{ ok }] = await sql<{ ok: boolean }[]>`select sms_take(${row.id}, coalesce(${at}::timestamptz, now())) as ok`
           if (!ok) continue
+          const [{ text }] = await sql<{ text: string }[]>`select text from sms_messages where id = ${row.id}`   // sms_take may have refilled the sums (125)
           const form = new FormData()
           form.append("mobile_phone", row.phone.replace(/\D/g, ""))
-          form.append("message", row.text)
+          form.append("message", text)
           form.append("from", FROM)
           form.append("callback_url", callback)
           const r = await eskiz("message/sms/send", form)

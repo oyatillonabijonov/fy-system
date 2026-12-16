@@ -6,6 +6,7 @@ import { sourceLabel, type Lead, type Stage } from "@/lib/supabase/queries/sotuv
 import { useUpdateLead } from "@/hooks/useSotuv"
 import { askLossReason } from "@/lib/lossReason"
 import { askCallResult } from "@/lib/callResult"
+import { askNextStep } from "@/lib/nextStep"
 import { addDays, dueLabel } from "@/components/vazifalar/pickers"
 import { tashkentClock, tashkentToday } from "@/lib/period"
 import { formatNumber } from "@/lib/format"
@@ -50,7 +51,12 @@ export function Board({ stages, leads, today, onOpen, onAdd }: {
       if (call) update.mutate({ id: r.draggableId, patch: { stage_id: to }, call }, { onSuccess: () => { if (call.answer === "no_answer") void offerStageTelegram(r.draggableId, to) } })
       return
     }
-    update.mutate({ id: r.draggableId, patch: { stage_id: to } }, { onSuccess: () => void offerStageTelegram(r.draggableId, to) })
+    let nextAt: string | undefined
+    if (stage?.ask_next_step) {
+      nextAt = await askNextStep(stage, `Bitim «${stage.name}» bosqichiga o'tkazilmoqda`) ?? undefined
+      if (!nextAt) return
+    }
+    update.mutate({ id: r.draggableId, patch: { stage_id: to }, nextAt }, { onSuccess: () => void offerStageTelegram(r.draggableId, to) })
   }
 
   return (

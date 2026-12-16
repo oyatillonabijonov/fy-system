@@ -6,6 +6,7 @@ import type { Me, ToolDef, ToolResult } from "./def"
 import { EVENT_TOOLS } from "./events"
 import { LEAD_TOOLS } from "./leads"
 import { TASK_TOOLS } from "./tasks"
+import { TRIGGER_TOOLS } from "./triggers"
 
 export type { Me, ToolDef, ToolResult }
 
@@ -96,6 +97,7 @@ export const TOOLS: ToolDef[] = [
   ...EVENT_TOOLS,
   ...LEAD_TOOLS,
   ...TASK_TOOLS,
+  ...TRIGGER_TOOLS,
 ]
 
 const allowed = (me: Me, t: ToolDef) => t.module === null || me.isAdmin || me.modules.includes(t.module)

@@ -1,6 +1,6 @@
 import { useId, useState } from "react"
 import { motion } from "framer-motion"
-import { X, Trash, ArrowUp, ArrowDown, Plus, Copy, Check, Globe, TelegramLogo, Lightning, CaretRight, PhoneX } from "@phosphor-icons/react"
+import { X, Trash, ArrowUp, ArrowDown, Plus, Copy, Check, Globe, TelegramLogo, Lightning, CaretRight, PhoneX, CalendarCheck } from "@phosphor-icons/react"
 import { Link } from "react-router-dom"
 import { useDialog } from "@/hooks/useDialog"
 import { useMedia } from "@/hooks/useMedia"
@@ -56,15 +56,15 @@ export function PipelineSettings({ pipeline, stages, onClose, onDeleted }: {
   function move(i: number, d: -1 | 1) {
     const a = open[i], b = open[i + d]
     if (!a || !b) return
-    save.mutate({ ...a, sort_order: b.sort_order }, { onError })
-    save.mutate({ ...b, sort_order: a.sort_order }, { onError })
+    save.mutate({ id: a.id, pipeline_id: pipeline.id, sort_order: b.sort_order }, { onError })
+    save.mutate({ id: b.id, pipeline_id: pipeline.id, sort_order: a.sort_order }, { onError })
   }
   function add() {
     const v = newStage.trim()
     if (!v) return
     // New stage goes after the open ones; won/lost shift down by one
     const at = (open.at(-1)?.sort_order ?? -1) + 1
-    closed.forEach((s) => save.mutate({ ...s, sort_order: s.sort_order + 1 }, { onError }))
+    closed.forEach((s) => save.mutate({ id: s.id, pipeline_id: pipeline.id, sort_order: s.sort_order + 1 }, { onError }))
     save.mutate({ pipeline_id: pipeline.id, name: v, color: COLORS[open.length % COLORS.length], sort_order: at }, { onError })
     setNewStage("")
   }
@@ -78,7 +78,7 @@ export function PipelineSettings({ pipeline, stages, onClose, onDeleted }: {
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={onClose} className="absolute inset-0 bg-surface-overlay backdrop-blur-sm" />
       <motion.div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
         {...(phone ? sheetMotion(true) : { initial: { scale: 0.97, opacity: 0, y: 12 }, animate: { scale: 1, opacity: 1, y: 0 } })}
-        className="relative w-full sm:max-w-md bg-surface-raised rounded-t-[20px] sm:rounded-overlay flex flex-col max-h-[92dvh] sm:max-h-[84vh]">
+        className="relative w-full sm:max-w-xl bg-surface-raised rounded-t-[20px] sm:rounded-overlay flex flex-col max-h-[92dvh] sm:max-h-[84vh]">
         <div className={sheet.grabber} />
         <div className="flex items-center justify-between px-5 h-14 border-b border-line shrink-0">
           <h3 id={titleId} className="text-md font-semibold text-ink">Voronka sozlamalari</h3>
@@ -114,7 +114,7 @@ export function PipelineSettings({ pipeline, stages, onClose, onDeleted }: {
           <div className="flex flex-col gap-1">
             <span className="text-sm font-medium text-ink-muted mb-1">Bosqichlar</span>
             {open.map((s, i) => (
-              <StageRow key={s.id} stage={s} templates={templates} onSave={(p) => save.mutate({ ...s, ...p }, { onError })}
+              <StageRow key={s.id} stage={s} templates={templates} onSave={(p) => save.mutate({ id: s.id, pipeline_id: pipeline.id, ...p }, { onError })}
                 onUp={i > 0 ? () => move(i, -1) : undefined} onDown={i < open.length - 1 ? () => move(i, 1) : undefined}
                 onDelete={async () => { if (await confirmAction({ title: "Bosqichni o'chirish", message: `"${s.name}" bosqichi o'chirilsinmi?` })) delStage.mutate(s.id, { onError }) }} />
             ))}
@@ -125,7 +125,7 @@ export function PipelineSettings({ pipeline, stages, onClose, onDeleted }: {
                 className="h-control-md aspect-square shrink-0 flex items-center justify-center rounded-full bg-accent text-ink-on-accent disabled:opacity-40 transition-opacity"><Plus size={16} /></button>
             </div>
             <span className="text-sm font-medium text-ink-muted mt-4 mb-1">Yakuniy bosqichlar</span>
-            {closed.map((s) => <StageRow key={s.id} stage={s} templates={templates} onSave={(p) => save.mutate({ ...s, ...p }, { onError })} />)}
+            {closed.map((s) => <StageRow key={s.id} stage={s} templates={templates} onSave={(p) => save.mutate({ id: s.id, pipeline_id: pipeline.id, ...p }, { onError })} />)}
           </div>
 
           {/* 115: off the tab strip into the "Arxiv" list; a past event's voronka goes there by itself */}
@@ -155,7 +155,9 @@ function StageRow({ stage, templates, onSave, onUp, onDown, onDelete }: {
   const [name, setName] = useState(stage.name)
   const iconBtn = "p-2.5 sm:p-1.5 rounded-full text-ink-muted hover:text-ink hover:bg-mute-ghost-hover transition-colors disabled:opacity-30 disabled:pointer-events-none"
   return (
-    <div className="flex items-center gap-2 h-11 px-2 rounded-control bg-surface-sunken">
+    <div className="rounded-control bg-surface-sunken">
+    {/* a phone has no room for the name beside five controls: they go under it */}
+    <div className="flex items-center gap-2 min-h-11 px-2 max-sm:flex-wrap max-sm:gap-1 max-sm:py-1.5">
       <Popover width={176} trigger={(_, toggle) => (
         <button type="button" onClick={toggle} aria-label={`${stage.name} rangi`} className="w-4 h-4 rounded-full shrink-0 block" style={{ backgroundColor: stage.color }} />
       )}>
@@ -170,23 +172,29 @@ function StageRow({ stage, templates, onSave, onUp, onDown, onDelete }: {
       </Popover>
       <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Bosqich nomi"
         onBlur={() => { const v = name.trim(); if (v && v !== stage.name) onSave({ name: v }); else setName(stage.name) }}
-        className="flex-1 min-w-0 bg-transparent text-base text-ink focus:outline-none" />
+        className="flex-1 min-w-0 max-sm:min-w-[calc(100%-2rem)] bg-transparent text-base text-ink focus:outline-none" />
       {templates.length > 0 && (
         <label className={`shrink-0 h-8 pl-2 pr-1 inline-flex items-center gap-1 rounded-full text-sm ${stage.tg_template_id ? "bg-[#2AABEE] text-white" : "bg-surface text-ink-muted"}`}
           title="Bitim shu bosqichga o'tganda mijozga Telegramda yuborishni taklif qiladi">
           <TelegramLogo size={16} weight={stage.tg_template_id ? "fill" : "regular"} />
           <select value={stage.tg_template_id ?? ""} onChange={(e) => onSave({ tg_template_id: e.target.value || null })} aria-label={`${stage.name}: Telegram xabari`}
-            className="max-w-32 bg-transparent text-sm focus:outline-none truncate">
+            className="max-w-32 max-sm:w-20 bg-transparent text-sm focus:outline-none truncate">
             <option value="">Xabarsiz</option>
             {templates.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
           </select>
         </label>
       )}
       {!stage.is_won && !stage.is_lost && (
-        <button type="button" aria-pressed={!!stage.ask_call_result} onClick={() => onSave({ ask_call_result: !stage.ask_call_result })}
+        <button type="button" aria-pressed={!!stage.ask_call_result} onClick={() => onSave({ ask_call_result: !stage.ask_call_result, ask_next_step: false })}
           aria-label={`${stage.name}: o'tkazganda qo'ng'iroq natijasi so'ralsin`}
           title={stage.ask_call_result ? "Bitim shu bosqichga o'tkazilganda qo'ng'iroq natijasi so'raladi. O'chirish uchun bosing" : "O'tkazganda qo'ng'iroq natijasi so'ralsin (ko'tarmadi / keyinroq dedi)"}
           className={`shrink-0 size-8 rounded-full flex items-center justify-center transition-colors ${stage.ask_call_result ? "bg-accent text-ink-on-accent" : "bg-surface text-ink-muted hover:text-ink"}`}><PhoneX size={16} /></button>
+      )}
+      {!stage.is_won && !stage.is_lost && (
+        <button type="button" aria-pressed={stage.ask_next_step} onClick={() => onSave({ ask_next_step: !stage.ask_next_step, ask_call_result: false })}
+          aria-label={`${stage.name}: o'tkazganda keyingi qadam sanasi so'ralsin`}
+          title={stage.ask_next_step ? "Bitim shu bosqichga o'tkazilganda keyingi qadam sanasi so'raladi. O'chirish uchun bosing" : "O'tkazganda keyingi qadam sanasi so'ralsin"}
+          className={`shrink-0 size-8 rounded-full flex items-center justify-center transition-colors ${stage.ask_next_step ? "bg-accent text-ink-on-accent" : "bg-surface text-ink-muted hover:text-ink"}`}><CalendarCheck size={16} /></button>
       )}
       {stage.is_won && <span className="text-sm text-success-text">Yutildi</span>}
       {stage.is_lost && <span className="text-sm text-danger-text">Yutqazildi</span>}
@@ -196,6 +204,26 @@ function StageRow({ stage, templates, onSave, onUp, onDown, onDelete }: {
       </>}
       {onDelete && <button onClick={onDelete} aria-label="O'chirish" className={`${iconBtn} hover:text-danger-text`}><Trash size={16} /></button>}
     </div>
+    {stage.ask_next_step && (
+      <div className="flex flex-col gap-2 px-2 pb-3 pt-1">
+        <StageText label="Oynadagi savol" value={stage.next_step_question} placeholder="Mijoz qachon to'lov qiladi?" onSave={(v) => onSave({ next_step_question: v })} />
+        <StageText label="Ochiladigan vazifa" value={stage.next_step_task} placeholder="Qayta xabar olish: to'lov" onSave={(v) => onSave({ next_step_task: v })} />
+        <span className="text-sm text-ink-muted">Bitim triggerdan o'tsa oyna chiqmaydi: mas'ulga «Keyingi qadam sanasini belgilash» vazifasi ochiladi</span>
+      </div>
+    )}
+    </div>
+  )
+}
+
+/** Saved on leaving the field; an emptied one goes back */
+function StageText({ label, value, placeholder, onSave }: { label: string; value: string; placeholder: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value)
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="text-sm text-ink-muted">{label}</span>
+      <input value={text} maxLength={120} placeholder={placeholder} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }}
+        onBlur={() => { const v = text.trim(); if (v && v !== value) onSave(v); else setText(value) }} className={INPUT} />
+    </label>
   )
 }
 

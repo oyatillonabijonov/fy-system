@@ -4,7 +4,7 @@ import { staff, testSql as sql } from "./mcp/testdb"
 import { sendTestSms } from "./triggers"
 
 const run = sql ? test : test.skip
-let seller = "", friend = "", outsider = "", tpl = "", blank = ""
+let seller = "", friend = "", outsider = "", tpl = "", blank = "", sums = ""
 const live = { dryRun: false, testPhones: [] as string[] }
 const dry = { dryRun: true, testPhones: [] as string[] }
 const mine = () => sql!<{ phone: string; text: string; any_hour: boolean }[]>`
@@ -17,12 +17,13 @@ beforeAll(async () => {
   outsider = await staff(sql, {})
   await sql`update profiles set phone = '90 111 00 77' where id = ${friend}`
   ;[{ id: tpl }] = await sql<{ id: string }[]>`insert into sms_templates (title, text, pattern, status, kind) values ('x', 'bizniki', ${"Eskiz\nnusxasi"}, 'approved', 'reminder') returning id`
-  ;[{ id: blank }] = await sql<{ id: string }[]>`insert into sms_templates (title, text, pattern, status, kind) values ('y', '{ism}', '%w', 'approved', 'reminder') returning id`
+  ;[{ id: blank }] = await sql<{ id: string }[]>`insert into sms_templates (title, text, pattern, status, kind) values ('y', '{matn1}', '%w', 'approved', 'reminder') returning id`
+  ;[{ id: sums }] = await sql<{ id: string }[]>`insert into sms_templates (title, text, pattern, status, kind) values ('z', '{ism}: {tolangan_summa} so''m', '%w: %w{1,10} so''m', 'approved', 'reminder') returning id`
 })
 afterAll(async () => {
   if (!sql) return
   await sql`delete from sms_campaigns where created_by = ${seller}`
-  await sql`delete from sms_templates where id in (${tpl}, ${blank})`
+  await sql`delete from sms_templates where id in (${tpl}, ${blank}, ${sums})`
 })
 
 run("dry run: nothing queued, says so; a test number or live mode queues Eskiz's text to the colleague", async () => {
@@ -31,6 +32,11 @@ run("dry run: nothing queued, says so; a test number or live mode queues Eskiz's
   expect((await sendTestSms(sql!, seller, { template_id: tpl, staff_id: friend }, { dryRun: true, testPhones: ["+998901110077"] })).body).toMatchObject({ ok: true, dry: false })
   expect((await sendTestSms(sql!, seller, { template_id: tpl, staff_id: friend }, live)).status).toBe(200)
   expect([...(await mine())]).toEqual([1, 2].map(() => ({ phone: "+998901110077", text: "Eskiz\nnusxasi", any_hour: true })))
+})
+
+run("a text with the client's data goes filled, like the form's sample", async () => {
+  expect((await sendTestSms(sql!, seller, { template_id: sums, staff_id: friend }, live)).status).toBe(200)
+  expect((await mine()).at(-1)!.text).toBe("Ali: 5 000 000 so'm")
 })
 
 run("refused: no Sotuv module, a text with blanks, a colleague without a phone", async () => {

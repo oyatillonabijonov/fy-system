@@ -10,14 +10,15 @@ const [AD, PAY, TRIG] = [crypto.randomUUID(), crypto.randomUUID(), crypto.random
 let ad = 0, pay = 0, trig = 0, lead = "", other = ""
 
 const real = globalThis.fetch
-let sent: string[] = []
+let sent: string[] = [], texts: string[] = []
 let refuse = ""
 beforeEach(() => {
-  sent = []; refuse = ""
+  sent = []; texts = []; refuse = ""
   globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url).endsWith("/auth/login")) return Response.json({ data: { token: "t" } })
     if (refuse) return Response.json({ message: refuse }, { status: 400 })
     sent.push(String((init!.body as FormData).get("mobile_phone")))
+    texts.push(String((init!.body as FormData).get("message")))
     return Response.json({ id: `e${sent.length}` })
   }) as unknown as typeof fetch
 })
@@ -71,6 +72,28 @@ for (const [time, ads] of [["08:59", false], ["09:00", true], ["17:59", true], [
     expect(sent).toEqual([AD_PHONE, TRIG_PHONE])
   })
 }
+
+run("the client paid more while the SMS waited: the new sum goes out, not the one it was queued with", async () => {
+  await reset("09:00")
+  const [ev] = await sql!<{ id: string }[]>`insert into events (name, date) values ('SMS T', now() + interval '60 days') returning id`
+  const [cl] = await sql!<{ id: string }[]>`insert into clients (full_name, phone) values ('Ali', ${"+" + TRIG_PHONE}) returning id`
+  const [tp] = await sql!<{ id: string }[]>`insert into sms_templates (title, text, pattern, status, kind) values ('s', 'Summa {tolangan_summa}', 'Summa %w{1,10}', 'approved', 'promo') returning id`
+  await sql!`insert into event_participants (event_id, contact_id, full_name, price, paid) values (${ev.id}, ${cl.id}, 'Ali', 3000000, 1500000)`
+  await sql!`update crm_pipelines set event_id = ${ev.id} where name = 'SMS T'`
+  await sql!`update crm_leads set client_id = ${cl.id} where id = ${lead}`
+  await sql!`update sms_campaigns set template_id = ${tp.id} where id = ${TRIG}`
+  await sql!`update sms_messages set client_id = ${cl.id}, text = 'Summa 500 000' where id = ${trig}`
+  try {
+    await drain(sql!, at("09:00"))
+    expect(texts).toContain("Summa 1 500 000")
+    expect(texts).not.toContain("Summa 500 000")
+  } finally {
+    await sql!`update crm_leads set client_id = null where id = ${lead}`
+    await sql!`delete from events where id = ${ev.id}`
+    await sql!`delete from sms_templates where id = ${tp.id}`
+    await sql!`delete from clients where id = ${cl.id}`
+  }
+})
 
 run("the bitim left the stage overnight: its SMS doesn't go in the morning, the others do", async () => {
   await reset("09:00")

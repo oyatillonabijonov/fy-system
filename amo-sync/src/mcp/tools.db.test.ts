@@ -56,26 +56,26 @@ afterAll(async () => {
   }
 })
 
-const SELLER_TOOLS = ["call_analyses", "call_analysis", "call_analysis_stats", "complete_task", "copy_leads", "create_task", "fail_task", "leads_list", "my_tasks", "reference", "reopen_task", "sales_stats", "update_task", "whoami"]
+const SELLER_TOOLS = ["call_analyses", "call_analysis", "call_analysis_stats", "complete_task", "copy_leads", "create_task", "create_trigger", "fail_task", "leads_list", "list_triggers", "my_tasks", "reference", "reopen_task", "sales_stats", "toggle_trigger", "update_task", "update_trigger", "whoami"]
 const names = (uid: string) => asUser(uid, async (tx) => toolsFor(await loadMe(tx)).map((t) => t.name))
 
 const ADMIN_TOOLS = ["whoami", "reference", "sales_stats", "leads_list", "call_analysis_stats", "call_analyses", "call_analysis", "finance_summary", "debtors", "event_results",
   "events", "event", "find_clients", "create_event", "update_event", "delete_event", "copy_event_tasks", "enroll_participant", "link_pipeline", "export_stickers", "export_signs",
-  "copy_leads", "set_pipeline_default_assignee", "my_tasks", "create_task", "update_task", "complete_task", "fail_task", "reopen_task"]
+  "copy_leads", "set_pipeline_default_assignee", "my_tasks", "create_task", "update_task", "complete_task", "fail_task", "reopen_task", "list_triggers", "create_trigger", "update_trigger", "toggle_trigger"]
 
-test.skipIf(!testSql)("a seller gets fourteen tools, an admin all twenty-nine, a Tadbirlar-only user eighteen", async () => {
-  expect(await names(sellerA)).toEqual(["whoami", "reference", "sales_stats", "leads_list", "call_analysis_stats", "call_analyses", "call_analysis", "copy_leads", "my_tasks", "create_task", "update_task", "complete_task", "fail_task", "reopen_task"])
+test.skipIf(!testSql)("a seller gets eighteen tools, an admin all thirty-three, a Tadbirlar-only user eighteen", async () => {
+  expect(await names(sellerA)).toEqual(["whoami", "reference", "sales_stats", "leads_list", "call_analysis_stats", "call_analyses", "call_analysis", "copy_leads", "my_tasks", "create_task", "update_task", "complete_task", "fail_task", "reopen_task", "list_triggers", "create_trigger", "update_trigger", "toggle_trigger"])
   expect(await names(admin)).toEqual(ADMIN_TOOLS)
   const ev = await staff(testSql!, { modules: ["tadbirlar"] }); created.push(ev)
-  expect(await names(ev)).toEqual(["whoami", "reference", ...ADMIN_TOOLS.slice(10).filter((n) => n !== "link_pipeline" && n !== "copy_leads" && n !== "set_pipeline_default_assignee")])
+  expect(await names(ev)).toEqual(["whoami", "reference", ...ADMIN_TOOLS.slice(10).filter((n) => n !== "link_pipeline" && n !== "copy_leads" && n !== "set_pipeline_default_assignee" && !n.endsWith("_trigger") && n !== "list_triggers")])
   expect(await names(ev)).toHaveLength(18)
 })
 
-test.skipIf(!testSql)("tools/list hints: readers read-only, the thirteen writers not, only delete_event destructive", async () => {
+test.skipIf(!testSql)("tools/list hints: readers read-only, the sixteen writers not, only delete_event destructive", async () => {
   const tok = (await openConnection(testSql!, admin, "test-client")).access_token
   const j = (await (await mcp(tok, { jsonrpc: "2.0", id: 1, method: "tools/list" })).json()) as { result: { tools: { name: string; annotations: { readOnlyHint: boolean; destructiveHint: boolean } }[] } }
-  const writers = ["create_event", "update_event", "delete_event", "copy_event_tasks", "enroll_participant", "link_pipeline", "copy_leads", "set_pipeline_default_assignee", "create_task", "update_task", "complete_task", "fail_task", "reopen_task"]
-  expect(j.result.tools).toHaveLength(29)
+  const writers = ["create_event", "update_event", "delete_event", "copy_event_tasks", "enroll_participant", "link_pipeline", "copy_leads", "set_pipeline_default_assignee", "create_task", "update_task", "complete_task", "fail_task", "reopen_task", "create_trigger", "update_trigger", "toggle_trigger"]
+  expect(j.result.tools).toHaveLength(33)
   for (const t of j.result.tools) {
     expect(t.annotations.readOnlyHint).toBe(!writers.includes(t.name))
     expect(t.annotations.destructiveHint).toBe(t.name === "delete_event")
@@ -209,7 +209,7 @@ test.skipIf(!testSql)("handleMcp: tools/list shows the caller's tools; whoami re
   expect(list.headers.get("cache-control")).toBe("no-store")
   const listed = (await list.json()) as { result: { tools: { name: string; annotations?: { readOnlyHint?: boolean } }[] } }
   expect(listed.result.tools.map((t) => t.name).sort()).toEqual(SELLER_TOOLS)
-  expect(listed.result.tools.filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name)).toEqual(["copy_leads", "create_task", "update_task", "complete_task", "fail_task", "reopen_task"])
+  expect(listed.result.tools.filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name)).toEqual(["copy_leads", "create_task", "update_task", "complete_task", "fail_task", "reopen_task", "create_trigger", "update_trigger", "toggle_trigger"])
   expect(listed.result.tools.some((t) => (t.annotations as { destructiveHint?: boolean } | undefined)?.destructiveHint === true)).toBe(false)
 
   const call = await mcp(tok, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "whoami", arguments: {} } })
@@ -287,7 +287,7 @@ const modern = (token: string, method: string, params: Record<string, unknown> =
 }), testSql!, asUser)
 const toolNames = async (r: Response) => ((await r.json()) as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name).sort()
 
-test.skipIf(!testSql)("2026 era: tools/list is per caller (seller ten, admin twenty-four, back to back), JSON and no-store", async () => {
+test.skipIf(!testSql)("2026 era: tools/list is per caller (seller, admin, back to back), JSON and no-store", async () => {
   const a = (await openConnection(testSql!, sellerA, "test-client")).access_token
   const adm = (await openConnection(testSql!, admin, "test-client")).access_token
   const r1 = await modern(a, "tools/list")
@@ -295,7 +295,7 @@ test.skipIf(!testSql)("2026 era: tools/list is per caller (seller ten, admin twe
   expect(r1.headers.get("content-type")).toContain("application/json")
   expect(r1.headers.get("cache-control")).toBe("no-store")
   expect(await toolNames(r1)).toEqual(SELLER_TOOLS)
-  expect(await toolNames(await modern(adm, "tools/list"))).toHaveLength(29)
+  expect(await toolNames(await modern(adm, "tools/list"))).toHaveLength(33)
   expect(await toolNames(await modern(a, "tools/list"))).toEqual(SELLER_TOOLS)
 })
 

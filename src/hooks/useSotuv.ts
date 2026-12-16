@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import type { CallAnswer } from "@/lib/callResult"
 import {
-  getPipelines, getStages, getLeads, getLead, createLead, updateLead, saveCallResult, deleteLead,
+  getPipelines, getStages, getLeads, getLead, createLead, updateLead, saveCallResult, setNextStep, deleteLead,
   getNotes, getLeadCalls, getCalls, getCallsDay, getCallbacks, getMyNewLeads, getDuplicateLeads, mergeLeads, renameClient, addNote, deleteNote, getLeadTasks, getOpenTasks, addTask, updateTask, deleteTask,
   createPipeline, renamePipeline, setPipelineEvent, setPipelineAutoAssign, setPipelineArchived, setPipelineDefaultAssignee, setPipelineThreshold, getPipelineSellers, setPipelineSeller, deletePipeline, saveStage, deleteStage,
   type CallFilter, type Lead, type LeadDraft, type LeadPatch, type TaskDraft, type Stage,
@@ -51,6 +51,7 @@ function useSotuvMutation<V, R = void>(fn: (v: V) => Promise<R>, success?: strin
 
 export const useCreateLead = () => useSotuvMutation((d: LeadDraft) => createLead(d), "Bitim qo'shildi")
 export const useRecordCallResult = () => useSotuvMutation(({ id, call }: { id: string; call: CallAnswer }) => saveCallResult(id, call), "Qo'ng'iroq natijasi saqlandi")
+export const useSetNextStep = () => useSotuvMutation(({ id, at }: { id: string; at: string }) => setNextStep(id, at), "Vazifa ochildi")
 export const useDeleteLead = () => useSotuvMutation((id: string) => deleteLead(id), "Bitim o'chirildi")
 export const useAddNote = () => useSotuvMutation(({ leadId, text }: { leadId: string; text: string }) => addNote(leadId, text))
 export const useDeleteNote = () => useSotuvMutation((id: string) => deleteNote(id))
@@ -81,7 +82,9 @@ export function useUpdateLead() {
   const qc = useQueryClient()
   return useMutation({
     // call = the answer of a stage that asks for it (121): the move goes through the RPC, with the answer and the task
-    mutationFn: ({ id, patch, call }: { id: string; patch: LeadPatch; call?: CallAnswer }) => (call && patch.stage_id ? saveCallResult(id, call, patch.stage_id) : updateLead(id, patch)),
+    // nextAt = the next step's time (125), the same way
+    mutationFn: ({ id, patch, call, nextAt }: { id: string; patch: LeadPatch; call?: CallAnswer; nextAt?: string }) =>
+      (call && patch.stage_id ? saveCallResult(id, call, patch.stage_id) : nextAt && patch.stage_id ? setNextStep(id, nextAt, patch.stage_id) : updateLead(id, patch)),
     onMutate: async ({ id, patch }) => {
       await qc.cancelQueries({ queryKey: SOTUV_KEY })
       const boards = qc.getQueriesData<Lead[]>({ queryKey: [...SOTUV_KEY, "leads"] })

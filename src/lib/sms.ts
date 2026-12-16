@@ -50,6 +50,11 @@ export function fillTemplate(text: string, values: Record<string, string>, fullN
   return text.replace(BLANK, (all, k: string) => (k === "ism" ? first : values[k]?.trim() ?? all))
 }
 
+/** Blanks a trigger fills by itself (125: crm_sms_vals) */
+export const CLIENT_BLANKS: Record<string, string> = {
+  ism: "mijoz ismi", tadbir: "tadbir nomi", tadbir_sana: "tadbir sanasi", tolangan_summa: "jami to'lagan summasi", qoldiq_summa: "qolgan qarzi",
+}
+
 export const toPattern = (text: string): string => text.replace(BLANK, (_, k: string) => (k === "ism" ? "%w" : "%w{1,10}"))
 
 // ─── When it goes (124) ────────────────────────────────────────────────────────
