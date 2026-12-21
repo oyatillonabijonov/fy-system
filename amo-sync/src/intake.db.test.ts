@@ -134,6 +134,13 @@ describe("no name or phone: no bitim", () => {
 })
 
 describe("refused requests keep their body", () => {
+  run("wrong token and a blank name: 403 for the token, not 400 for the form", async () => {
+    const res = await post({ name: "  ", phone: "+998909990012" }, { token: "wrong" })
+    expect(res.status).toBe(403)
+    const [log] = await sql!<{ error: string }[]>`select error from webhook_logs where raw_body->>'phone' = '+998909990012'`
+    expect(log.error).toContain("token")
+  })
+
   run("wrong token: 403, the body is logged with the reason", async () => {
     const res = await post(form("+998909990007"), { token: "wrong" })
     expect(res.status).toBe(403)
