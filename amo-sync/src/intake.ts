@@ -22,6 +22,8 @@ import { handleFy } from "./fyApp"
 const PORT = Number(process.env.INTAKE_PORT ?? 8787)
 const GRAPH = "https://graph.facebook.com/v19.0"
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" }
+// the browser keeps the preflight a day instead of asking before every application
+const PREFLIGHT = { ...CORS, "Access-Control-Max-Age": "86400" }
 
 const NAME_KEYS = ["name", "full_name", "fullname", "ism", "ismingiz", "firstname", "first_name", "fio", "имя", "input_name", "inputname"]
 const PHONE_KEYS = ["phone", "phone_number", "telefon", "tel", "telefon raqamingiz", "raqam", "телефон", "input_phone", "inputphone"]
@@ -218,7 +220,13 @@ export async function handleSiteLead(req: Request, sql: Sql, source: string, url
       }
     }
 
-    const r = await intake(sql, source, token, parseLead(fields), raw, url.searchParams.get("voronka"), split.attribution)
+    // A site form always has both (an empty or half request opened a "Noma'lum" bitim); kept in the log if it says anything
+    const lead = parseLead(fields)
+    if (source === "sayt" && (!lead.name.trim() || lead.phone.replace(/\D/g, "").length < 9)) {
+      if (Object.values(raw).some((v) => v.trim())) await logFailure(sql, source, raw, text, "name va phone majburiy")
+      return Response.json({ ok: false, error: "name va phone majburiy" }, { status: 400, headers: CORS })
+    }
+    const r = await intake(sql, source, token, lead, raw, url.searchParams.get("voronka"), split.attribution)
     const qualified = r.lead_id ? await scoreBitim(sql, source, r.lead_id, fields, { ...capi, ...clientMeta(req.headers) }) : undefined
     return Response.json({ ok: true, duplicate: !!r.duplicate, ...(qualified === undefined ? {} : { qualified }) }, { headers: CORS })
   } catch (e) {
@@ -253,7 +261,7 @@ export function startIntake(sql: Sql): void {
       const token = url.searchParams.get("token") ?? url.searchParams.get("hub.verify_token") ?? ""
 
       // A site's own form may post from the browser
-      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
+      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: PREFLIGHT })
       const metaOk = async () => (await sql<{ ok: boolean }[]>`select token = ${token} as ok from crm_lead_sources where id = 'meta'`)[0]?.ok
       if (req.method === "GET" && source === "meta" && url.searchParams.get("hub.mode") === "subscribe") {
         return (await metaOk()) ? new Response(url.searchParams.get("hub.challenge") ?? "") : new Response("forbidden", { status: 403 })

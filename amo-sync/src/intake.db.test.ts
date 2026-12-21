@@ -119,6 +119,20 @@ describe("duplicates", () => {
   })
 })
 
+describe("no name or phone: no bitim", () => {
+  for (const [label, body] of [["empty", {}], ["blank name", { name: "  ", phone: "+998909990011" }], ["no phone", { name: "Anvar" }], ["short phone", { name: "Anvar", phone: "90-12-34" }]] as const) {
+    run(`${label}: 400, nothing opened`, async () => {
+      const [{ n: before }] = await sql!<{ n: number }[]>`select count(*)::int as n from crm_leads where pipeline_id = ${pipeA}`
+      const res = await post(body)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ ok: false, error: "name va phone majburiy" })
+      expect(res.headers.get("access-control-allow-origin")).toBe("*")
+      const [{ n }] = await sql!<{ n: number }[]>`select count(*)::int as n from crm_leads where pipeline_id = ${pipeA}`
+      expect(n).toBe(before)
+    })
+  }
+})
+
 describe("refused requests keep their body", () => {
   run("wrong token: 403, the body is logged with the reason", async () => {
     const res = await post(form("+998909990007"), { token: "wrong" })
