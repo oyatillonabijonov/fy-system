@@ -25,9 +25,20 @@ export function shouldSend(lastSent: Date | null, now: Date): boolean {
   return !lastSent || now.getTime() - lastSent.getTime() >= GAP_MS
 }
 
+type Send = (text: string) => Promise<void>
+
+const sendTelegram: Send = async (text) => {
+  const res = await fetch(`https://api.telegram.org/bot${TOKEN}/sendMessage`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(20_000),
+    body: JSON.stringify({ chat_id: CHAT, parse_mode: "HTML", text }),
+  })
+  if (!res.ok) throw new Error(`Telegram ${res.status}`)
+}
+
 let busy = false
 
-async function tick(sql: Sql): Promise<void> {
+/** One pass: failures newer than the last one reported → one message, then the marker moves past them */
+export async function tick(sql: Sql, send: Send = sendTelegram): Promise<void> {
   if (busy) return
   busy = true
   try {
@@ -43,13 +54,12 @@ async function tick(sql: Sql): Promise<void> {
     const [r] = await sql<{ n: number; first: Date | null; last: string | null; sources: string[] | null; reason: string | null }[]>`
       select count(*)::int as n, min(created_at) as first, max(created_at)::text as last,   -- as text: a JS Date would drop the microseconds and report the last row again
              array_agg(distinct source) as sources, (array_agg(error order by created_at))[1] as reason
-      from webhook_logs where error is not null and created_at > ${seen}::timestamptz`
+      from webhook_logs where error is not null
+        -- the marker is cast in SQL: bound as a timestamptz parameter it went through a JS Date, which drops
+        -- the microseconds, so the last reported row stayed "newer" and was reported again every 30 minutes
+        and created_at > (select value::timestamptz from amo_sync_state where key = 'intake_alert_seen')`
     if (!r || r.n === 0 || !r.first || !r.last) return
-    const res = await fetch(`https://api.telegram.org/bot${TOKEN}/sendMessage`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(20_000),
-      body: JSON.stringify({ chat_id: CHAT, parse_mode: "HTML", text: alertText({ n: r.n, first: r.first, sources: r.sources ?? [], reason: r.reason ?? "" }) }),
-    })
-    if (!res.ok) throw new Error(`Telegram ${res.status}`)
+    await send(alertText({ n: r.n, first: r.first, sources: r.sources ?? [], reason: r.reason ?? "" }))
     await sql`insert into amo_sync_state (key, value) values ('intake_alert_seen', ${r.last}), ('intake_alert_sent', ${new Date().toISOString()})
               on conflict (key) do update set value = excluded.value, updated_at = now()`
     console.log(`[intake-alert] ${r.n} ta xato haqida xabar yuborildi`)

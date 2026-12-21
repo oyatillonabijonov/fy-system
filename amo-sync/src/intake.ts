@@ -223,6 +223,9 @@ export async function handleSiteLead(req: Request, sql: Sql, source: string, url
     // A site form always has both (an empty or half request opened a "Noma'lum" bitim); kept in the log if it says anything
     const lead = parseLead(fields)
     if (source === "sayt" && (!lead.name.trim() || lead.phone.replace(/\D/g, "").length < 9)) {
+      // a wrong token is refused as such (403, logged by the catch below) before the form itself is judged
+      const [src] = await sql<{ ok: boolean }[]>`select token = ${token} as ok from crm_lead_sources where id = ${source}`
+      if (!src?.ok) throw new Error("unknown source or token")
       if (Object.values(raw).some((v) => v.trim())) await logFailure(sql, source, raw, text, "name va phone majburiy")
       return Response.json({ ok: false, error: "name va phone majburiy" }, { status: 400, headers: CORS })
     }
