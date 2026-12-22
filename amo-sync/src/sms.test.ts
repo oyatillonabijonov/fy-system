@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { eskizState, importText, mapStatus, sameText, toPattern } from "./sms"
+import { eskizState, importText, mapStatus, plainText, sameText, toPattern } from "./sms"
 
 test("Eskiz statuses map to ours", () => {
   expect(mapStatus("DELIVRD")).toBe("delivered")
@@ -24,6 +24,19 @@ test("Eskiz states: service and reklama are both approved (which is advertising 
 
 test("an Eskiz template made on my.eskiz.uz becomes our text with named blanks", () => {
   expect(importText("Salom %w! %d{1,3} ga qo'ng'iroq: %w{1,15}")).toBe("Salom {matn1}! {matn2} ga qo'ng'iroq: {matn3}")
+})
+
+test("the text we asked for, when Eskiz only opened a hole in it (real answers)", () => {
+  const tg = "Xabarlar orasida yo'qolsa, shu yerda: t.me/FY_manager. Fikr yetakchilari"
+  expect(plainText("Xabarlar orasida yo'qolsa, shu yerda: %w Fikr yetakchilari", tg)).toBe(tg)
+  const missed = "Sizga afsus bog'lana olmadik.  \n23-25 oktabrdagi Tog' safari uchun +998555160077 ga qayta aloqaga chiqing."
+  expect(plainText("Sizga afsus bog'lana olmadik.  \n%w{1,15} uchun %d{1,3} ga qayta aloqaga chiqing.", missed)).toBe(missed)
+  expect(plainText("Tayyor matn (yangi)", "Tayyor  matn (yangi)")).toBe("Tayyor  matn (yangi)")
+  expect(plainText("kodi: %w{1,3} Kodni bermang", "kodi: %w{1,10} Kodni bermang")).toBeNull()             // the hole was asked for
+  expect(plainText("Assalomu alaykum, %w{1,4} Fikr", "Assalomu alaykum, {{contact.name}}. Fikr")).toBeNull()
+  expect(plainText("Salom %w", "Salom Ali Valiyev")).toBeNull()                                            // two words don't fit the hole
+  expect(plainText("Matn o'zgardi", "Matn eski")).toBeNull()
+  expect(plainText("Matn", null)).toBeNull()
 })
 
 test("texts compare without caring about spacing and line breaks", () => {
