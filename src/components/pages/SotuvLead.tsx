@@ -54,7 +54,7 @@ const Box = ({ children }: { children: ReactNode }) => (
 const FIELD = "w-full h-control-md px-3 rounded-control bg-surface border border-line text-base text-ink focus:outline-none focus:border-line-focus transition-colors"
 
 function LeadView({ lead }: { lead: Lead }) {
-  const { isAdmin } = useAuth()
+  const { user, isAdmin, canEdit } = useAuth()
   const navigate = useNavigate()
   const mobile = useMedia("(width < 64rem)")
   const { data: pipelines = [] } = usePipelines()
@@ -95,8 +95,11 @@ function LeadView({ lead }: { lead: Lead }) {
       if (!loss_reason) return
       patch = { ...patch, loss_reason }
     }
+    // 126: a seller gives the bitim away — it leaves their lists
+    const away = patch.responsible_user_id !== undefined && patch.responsible_user_id !== user?.id && !canEdit("sotuv-crmn")
+    if (away && !(await confirmAction({ title: "Bitimni boshqaga berish", message: "Bitim sizda ko'rinmay qoladi. Uni faqat yangi mas'ul yoki rahbar qaytara oladi.", confirmLabel: "Berish" }))) return
     const moved = patch.stage_id && patch.stage_id !== lead.stage_id ? patch.stage_id : null
-    update.mutate({ id: lead.id, patch, call, nextAt }, { onSuccess: () => { if (moved && call?.answer !== "later") void offerStageTelegram(lead.id, moved) } })
+    update.mutate({ id: lead.id, patch, call, nextAt }, { onSuccess: () => { if (away) navigate(`/sotuv?p=${lead.pipeline_id}`); if (moved && call?.answer !== "later") void offerStageTelegram(lead.id, moved) } })
   }
 
   async function movePipeline(pid: string) {

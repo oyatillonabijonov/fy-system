@@ -8,7 +8,7 @@ DO $staff$ BEGIN
   PERFORM pg_temp.make_staff('a1000000-0000-0000-0000-000000000002', 'a100@fy.uz', 'Admin100', 'admin');
   PERFORM pg_temp.make_staff('a1000000-0000-0000-0000-000000000003', 't100@fy.uz', 'Xodim100', 'xodim');
 END $staff$;
-INSERT INTO public.user_permissions (user_id, module, can_view) VALUES ('a1000000-0000-0000-0000-000000000001', 'sotuv-crmn', true);
+INSERT INTO public.user_permissions (user_id, module, can_view, can_edit) VALUES ('a1000000-0000-0000-0000-000000000001', 'sotuv-crmn', true, true);   -- can_edit: sees every bitim (126)
 UPDATE public.profiles SET telegram = '@Staff_Ali' WHERE id = 'a1000000-0000-0000-0000-000000000003';
 
 INSERT INTO public.clients (id, full_name, phone, source) VALUES

@@ -18,8 +18,8 @@ let admin = "", sellerA = "", sellerB = "", regular = "", inactive = ""
 beforeAll(async () => {
   if (!testSql) return
   admin = await staff(testSql, { role: "admin" }); created.push(admin)
-  sellerA = await staff(testSql, { modules: ["sotuv-crmn", "dashboard"], department: "sotuv" }); created.push(sellerA)
-  sellerB = await staff(testSql, { modules: ["sotuv-crmn"], department: "sotuv" }); created.push(sellerB)
+  sellerA = await staff(testSql, { modules: ["sotuv-crmn", "dashboard"], department: "sotuv", seesAll: true }); created.push(sellerA)
+  sellerB = await staff(testSql, { modules: ["sotuv-crmn"], department: "sotuv", seesAll: true }); created.push(sellerB)
   regular = await staff(testSql, { modules: ["tadbirlar"] }); created.push(regular)
   inactive = await staff(testSql, { active: false, department: "sotuv" }); created.push(inactive)
 

@@ -8,7 +8,7 @@ DO $staff$ BEGIN
   PERFORM pg_temp.make_staff('96000000-0000-0000-0000-000000000001', 's96@fy.uz', 'Sotuvchi96', 'xodim');
 END $staff$;
 UPDATE public.profiles SET role = 'admin' WHERE id = '96000000-0000-0000-0000-00000000000a';
-INSERT INTO public.user_permissions (user_id, module, can_view) VALUES ('96000000-0000-0000-0000-000000000001', 'sotuv-crmn', true);
+INSERT INTO public.user_permissions (user_id, module, can_view, can_edit) VALUES ('96000000-0000-0000-0000-000000000001', 'sotuv-crmn', true, true);   -- can_edit: sees every bitim (126)
 
 INSERT INTO public.crm_pipelines (id, name) VALUES ('a9600000-0000-0000-0000-000000000001', 'Voronka96');
 INSERT INTO public.crm_stages (id, pipeline_id, name, sort_order, is_won, is_lost) VALUES

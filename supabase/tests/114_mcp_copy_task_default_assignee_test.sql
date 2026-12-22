@@ -10,9 +10,9 @@ DO $staff$ BEGIN
   PERFORM pg_temp.make_staff('11400000-0000-0000-0000-000000000004', 'out114@fy.uz', 'Tashqi114', 'xodim');
 END $staff$;
 
-INSERT INTO public.user_permissions (user_id, module, can_view) VALUES
-  ('11400000-0000-0000-0000-000000000002', 'sotuv-crmn', true),
-  ('11400000-0000-0000-0000-000000000003', 'sotuv-crmn', true);
+INSERT INTO public.user_permissions (user_id, module, can_view, can_edit) VALUES   -- can_edit: sees every bitim (126)
+  ('11400000-0000-0000-0000-000000000002', 'sotuv-crmn', true, true),
+  ('11400000-0000-0000-0000-000000000003', 'sotuv-crmn', true, true);
 
 INSERT INTO public.crm_pipelines (id, name, sort_order, auto_assign, default_assignee_id) VALUES
   ('a1140000-0000-0000-0000-000000000001', 'P114 Src', -10, false, '11400000-0000-0000-0000-000000000002'),

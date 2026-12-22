@@ -8,8 +8,8 @@ DO $staff$ BEGIN
   PERFORM pg_temp.make_staff('a1180000-0000-0000-0000-000000000004', 'off118@fy.uz', 'Off118', 'xodim');
 END $staff$;
 UPDATE public.profiles SET is_active = false WHERE id = 'a1180000-0000-0000-0000-000000000004';
-INSERT INTO public.user_permissions (user_id, module, can_view)
-VALUES ('a1180000-0000-0000-0000-000000000002', 'sotuv-crmn', true);
+INSERT INTO public.user_permissions (user_id, module, can_view, can_edit)
+VALUES ('a1180000-0000-0000-0000-000000000002', 'sotuv-crmn', true, true);   -- can_edit: sees every bitim (126)
 
 -- P = a new voronka (stages A, B, LOST); OLD = a legacy one
 INSERT INTO public.crm_pipelines (id, name) VALUES

@@ -5,7 +5,7 @@ DO $staff$ BEGIN
   PERFORM pg_temp.make_staff('a1250000-0000-0000-0000-000000000001', 'seller125@fy.uz', 'Seller125', 'xodim');
   PERFORM pg_temp.make_staff('a1250000-0000-0000-0000-000000000002', 'other125@fy.uz', 'Other125', 'xodim');
 END $staff$;
-INSERT INTO public.user_permissions (user_id, module, can_view) VALUES ('a1250000-0000-0000-0000-000000000001', 'sotuv-crmn', true);
+INSERT INTO public.user_permissions (user_id, module, can_view, can_edit) VALUES ('a1250000-0000-0000-0000-000000000001', 'sotuv-crmn', true, true);   -- can_edit: sees every bitim (126)
 
 INSERT INTO public.events (id, name, date, end_date) VALUES ('e1250000-0000-0000-0000-000000000001', 'Tog‘ safari 8.0 | Sherwood', now() + interval '30 days', now() + interval '30 days');
 INSERT INTO public.crm_pipelines (id, name, event_id) VALUES ('d1250000-0000-0000-0000-000000000001', 'V125', 'e1250000-0000-0000-0000-000000000001'), ('d1250000-0000-0000-0000-000000000002', 'Tadbirsiz125', NULL);

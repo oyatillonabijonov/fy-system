@@ -7,8 +7,8 @@ DO $staff$ BEGIN
   PERFORM pg_temp.make_staff('a1070000-0000-0000-0000-000000000002', 'x107@fy.uz', 'Boshqa107', 'xodim');
   PERFORM pg_temp.make_staff('a1070000-0000-0000-0000-000000000003', 'n107@fy.uz', 'Ruxsatsiz107', 'xodim');
 END $staff$;
-INSERT INTO public.user_permissions (user_id, module, can_view) VALUES
-  ('a1070000-0000-0000-0000-000000000001', 'sotuv-crmn', true), ('a1070000-0000-0000-0000-000000000002', 'sotuv-crmn', true);
+INSERT INTO public.user_permissions (user_id, module, can_view, can_edit) VALUES   -- can_edit: sees every bitim (126)
+  ('a1070000-0000-0000-0000-000000000001', 'sotuv-crmn', true, true), ('a1070000-0000-0000-0000-000000000002', 'sotuv-crmn', true, true);
 -- 2026-03-10 in Tashkent = 2026-03-09 19:00 UTC … 2026-03-10 19:00 UTC
 INSERT INTO public.crm_calls (uuid, direction, phone, staff_id, started_at, duration, talk_time) VALUES
   ('t107-1', 'out', '+998901070001', 'a1070000-0000-0000-0000-000000000001', '2026-03-09 19:30+00', 40, 30),   -- 00:30 Tashkent: in the day, answered

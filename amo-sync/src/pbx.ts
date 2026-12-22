@@ -135,6 +135,15 @@ async function streamAudio(req: Request, sql: Sql, uuid: string): Promise<Respon
   return new Response(src.body, { status: src.status, headers })
 }
 
+/** 126: does this person's own access (RLS) show the row? The worker's login passes by the policies, so its endpoints ask */
+export async function canRead(sql: Sql, uid: string, table: "crm_leads" | "clients" | "crm_calls", id: string): Promise<boolean> {
+  return sql.begin("read only", async (tx) => {
+    await tx`set local role authenticated`
+    await tx`select set_config('request.jwt.claim.sub', ${uid}, true), set_config('request.jwt.claims', ${JSON.stringify({ sub: uid, role: "authenticated" })}, true)`
+    return (await tx`select 1 from ${tx(table)} where ${tx(table === "crm_calls" ? "uuid" : "id")} = ${id}`).length > 0
+  })
+}
+
 export async function handlePbx(req: Request, sql: Sql, path: string): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
   if (!DOMAIN || !KEY) return json({ error: "pbx_off" }, 503)
@@ -170,7 +179,7 @@ export async function handlePbx(req: Request, sql: Sql, path: string): Promise<R
     const rec = path.match(/^record\/([\w-]+)$/)
     if (rec) {
       const [call] = await sql<{ uuid: string }[]>`select uuid from crm_calls where uuid = ${rec[1]} and talk_time > 0`
-      if (!call) return json({ error: "not_found" }, 404)
+      if (!call || !(await canRead(sql, uid, "crm_calls", call.uuid))) return json({ error: "not_found" }, 404)
       return json({ url: await audioLink(call.uuid, `https://${req.headers.get("host") ?? "api.fikryetakchilari.uz"}`) })
     }
     return json({ error: "not_found" }, 404)

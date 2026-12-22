@@ -18,7 +18,7 @@ let admin = "", sellerA = "", sellerB = "", dashOnly = ""
 beforeAll(async () => {
   if (!testSql) return
   admin = await staff(testSql, { role: "admin" }); created.push(admin)
-  sellerA = await staff(testSql, { modules: ["dashboard", "sotuv-crmn"], department: "sotuv" }); created.push(sellerA)
+  sellerA = await staff(testSql, { modules: ["dashboard", "sotuv-crmn"], department: "sotuv", seesAll: true }); created.push(sellerA)
   sellerB = await staff(testSql, { modules: ["dashboard", "sotuv-crmn"], department: "sotuv" }); created.push(sellerB)
   dashOnly = await staff(testSql, { modules: ["dashboard"] }); created.push(dashOnly)
   await testSql`insert into public.events (id, name, date) values (${eventId}, 'Fixture event', now())`

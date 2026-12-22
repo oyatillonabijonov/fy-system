@@ -78,12 +78,12 @@ async function tick(sql: Sql): Promise<void> {
 // Day or night, no 2-hour wait: the seller switched it on in the bot (taskbot.ts → private chat).
 
 export interface DmRow { phone: string; client_name: string | null; lead_id: string | null; owner_id: string | null; calls: number; last_missed: Date }
-export interface Subscriber { id: string; chat: string }
+export interface Subscriber { id: string; chat: string; all?: boolean }
 
-/** The bitim's owner if they switched it on, else everyone who did */
+/** The bitim's owner if they switched it on, else those who did and see every bitim (126); no owner → everyone who did */
 export function dmTargets(subs: Subscriber[], ownerId: string | null): Subscriber[] {
   const owner = subs.filter((s) => s.id === ownerId)
-  return owner.length ? owner : subs
+  return owner.length ? owner : ownerId ? subs.filter((s) => s.all) : subs
 }
 
 export function missedDmText(r: DmRow): string {
@@ -107,7 +107,7 @@ async function dmTick(sql: Sql): Promise<void> {
     const rows = await sql<DmRow[]>`select * from public.missed_calls_dm()`
     if (!rows.length) return
     const subs = await sql<Subscriber[]>`
-      select id, telegram_chat_id::text as chat from profiles
+      select id, telegram_chat_id::text as chat, not public.own_leads_only(id) as "all" from profiles
       where missed_dm and telegram_chat_id is not null and coalesce(is_active, true)`
     for (const r of rows) {
       const to = dmTargets(subs, r.owner_id)

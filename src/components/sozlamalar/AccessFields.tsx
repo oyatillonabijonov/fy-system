@@ -1,9 +1,15 @@
-import { MODULES, EDITABLE_MODULE, ROLE_LABELS, type ModuleGrants, type ModuleName, type UserRole } from "@/lib/supabase/queries/auth"
+import { MODULES, ROLE_LABELS, type ModuleGrants, type ModuleName, type UserRole } from "@/lib/supabase/queries/auth"
 
 const ROLE_HINTS: Record<UserRole, string> = {
   xodim: "Faqat quyida belgilangan bo'limlarni ko'radi",
   manager: "Xodim kabi, belgilangan bo'limlar bilan ishlaydi",
   admin: "Hamma bo'limlar, xodimlar va ruxsatlarni boshqaradi",
+}
+
+/** What can_edit means where it means something */
+const EDIT_LABEL: Partial<Record<ModuleName, string>> = {
+  "tadbirlar-moliya": "To'lov va xarajat kiritish, tahrirlash",
+  "sotuv-crmn": "Hamma sotuvchilarning bitimlarini ko'rish",
 }
 
 /** Role as a segmented control. `locked` = editing your own account (no self-demotion). */
@@ -33,7 +39,7 @@ export function RoleField({ value, onChange, locked }: { value: UserRole; onChan
   )
 }
 
-/** Module access: one switch per module; Moliya adds an "edit" level. Admins get everything. */
+/** Module access: one switch per module; Moliya adds an "edit" level, Sotuv "every seller's bitimlar" (126). Admins get everything. */
 export function ModuleAccessField({ role, value, onChange }: { role: UserRole; value: ModuleGrants; onChange: (g: ModuleGrants) => void }) {
   if (role === "admin") {
     return (
@@ -71,7 +77,7 @@ export function ModuleAccessField({ role, value, onChange }: { role: UserRole; v
                   <span className={`absolute top-0.5 size-4 max-sm:size-6 rounded-full bg-surface transition-[left] ${on ? "left-[18px] max-sm:left-[22px]" : "left-0.5"}`} />
                 </span>
               </label>
-              {on && m.id === EDITABLE_MODULE && (
+              {on && EDIT_LABEL[m.id] && (
                 <label className="flex items-center gap-2 mt-2.5 text-base text-ink cursor-pointer w-fit">
                   <input
                     type="checkbox"
@@ -79,7 +85,7 @@ export function ModuleAccessField({ role, value, onChange }: { role: UserRole; v
                     onChange={(e) => onChange({ ...value, [m.id]: e.target.checked })}
                     className="size-4 accent-accent cursor-pointer"
                   />
-                  To'lov va xarajat kiritish, tahrirlash
+                  {EDIT_LABEL[m.id]}
                 </label>
               )}
             </div>

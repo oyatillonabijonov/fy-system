@@ -7,7 +7,7 @@
 //   POST login/<id>/password {password}               admin
 //   POST logout/<id>                                  admin
 import type { Sql } from "postgres"
-import { verifyJwt } from "../pbx"
+import { canRead, verifyJwt } from "../pbx"
 import { beginLogin, loginState, logoutAccount, submitPassword, tgEnabled } from "./accounts"
 import { TgError } from "./port"
 import { readClient, readLead, sendToLead, type SendBody } from "./send"
@@ -29,10 +29,13 @@ export async function handleTg(req: Request, sql: Sql, path: string): Promise<Re
     if (path === "status" && req.method === "GET") return json({ ok: true })
     if (path === "send" && req.method === "POST") {
       if (typeof body.lead_id !== "string") return json({ error: "bad_request" }, 400)
+      if (!(await canRead(sql, uid, "crm_leads", body.lead_id))) return json({ error: "forbidden" }, 403)
       await sendToLead(sql, uid, body as unknown as SendBody)
       return json({ ok: true })
     }
     if (path === "read" && req.method === "POST") {
+      const [table, id] = typeof body.client_id === "string" ? ["clients" as const, body.client_id] : ["crm_leads" as const, body.lead_id]
+      if (typeof id === "string" && !(await canRead(sql, uid, table, id))) return json({ error: "forbidden" }, 403)
       if (typeof body.client_id === "string") await readClient(sql, body.client_id)
       else if (typeof body.lead_id === "string") await readLead(sql, body.lead_id)
       else return json({ error: "bad_request" }, 400)

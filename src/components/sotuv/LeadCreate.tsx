@@ -4,7 +4,7 @@ import { useUsers } from "@/hooks/useUsers"
 import { useCreateLead } from "@/hooks/useSotuv"
 import { Link } from "react-router-dom"
 import { ArrowRight, WarningCircle } from "@phosphor-icons/react"
-import { findClientByPhone, SOURCES, type PhoneMatch, type Stage } from "@/lib/supabase/queries/sotuv"
+import { findClientByPhone, phoneWithOtherSeller, SOURCES, type PhoneMatch, type Stage } from "@/lib/supabase/queries/sotuv"
 import { INPUT as BASE_INPUT, LABEL } from "@/components/moliya/PaymentActionModals"
 import { FormSheet } from "./FormSheet"
 import { PhoneInput } from "@/components/ui/PhoneInput"
@@ -22,7 +22,8 @@ export function LeadCreate({ pipelineId, stages, stageId, initialPhone, onClose,
   onClose: () => void
   onCreated: (id: string) => void
 }) {
-  const { user } = useAuth()
+  const { user, canEdit } = useAuth()
+  const seesAll = canEdit("sotuv-crmn")   // 126
   const { data: users = [] } = useUsers()
   const create = useCreateLead()
   const open = stages.filter((s) => !s.is_won && !s.is_lost)
@@ -31,6 +32,7 @@ export function LeadCreate({ pipelineId, stages, stageId, initialPhone, onClose,
     stage_id: stageId ?? open[0]?.id ?? "", responsible_user_id: user?.id ?? "",
   })
   const [existing, setExisting] = useState<PhoneMatch | null>(null)
+  const [elsewhere, setElsewhere] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const ids = { name: useId(), phone: useId(), price: useId(), source: useId(), stage: useId(), owner: useId() }
   const set = (patch: Partial<typeof f>) => setF((c) => ({ ...c, ...patch }))
@@ -40,8 +42,9 @@ export function LeadCreate({ pipelineId, stages, stageId, initialPhone, onClose,
     if (!validPhone(f.phone)) return
     let live = true
     findClientByPhone(f.phone).then((c) => { if (live) setExisting(c) }).catch(() => {})
-    return () => { live = false; setExisting(null) }
-  }, [f.phone])
+    if (!seesAll) phoneWithOtherSeller(f.phone).then((v) => { if (live) setElsewhere(v) }).catch(() => {})
+    return () => { live = false; setExisting(null); setElsewhere(false) }
+  }, [f.phone, seesAll])
 
   const canSubmit = !!f.stage_id && (!!f.client_name.trim() || validPhone(f.phone))
   function submit() {
@@ -53,12 +56,18 @@ export function LeadCreate({ pipelineId, stages, stageId, initialPhone, onClose,
   }
 
   return (
-    <FormSheet title="Yangi bitim" error={error} submitLabel={existing?.open.length ? "Baribir yangi ochish" : "Qo'shish"} canSubmit={canSubmit} pending={create.isPending} onSubmit={submit} onClose={onClose}>
+    <FormSheet title="Yangi bitim" error={error} submitLabel={existing?.open.length || elsewhere ? "Baribir yangi ochish" : "Qo'shish"} canSubmit={canSubmit} pending={create.isPending} onSubmit={submit} onClose={onClose}>
       <div className="flex flex-col gap-1.5">
         <label htmlFor={ids.phone} className={LABEL}>Telefon</label>
         <PhoneInput id={ids.phone} value={f.phone} onChange={(phone) => set({ phone })} />
         {existing && !existing.open.length && <span className="text-sm text-info-text">Mavjud mijoz: <b className="font-medium">{existing.full_name}</b> — bitim unga qo'shiladi</span>}
       </div>
+      {elsewhere && (
+        <span role="alert" className="flex items-start gap-2 rounded-control bg-warning-soft p-3 text-sm text-warning-dark">
+          <WarningCircle size={16} className="shrink-0 mt-0.5" />
+          Bu raqam bilan boshqa sotuvchi ishlayapti — yangi bitim dublikat bo'ladi.
+        </span>
+      )}
       {/* The client already has an open deal: open it instead of making a duplicate */}
       {existing && existing.open.length > 0 && (
         <div role="alert" className="flex flex-col gap-2 rounded-control bg-warning-soft p-3">
@@ -104,8 +113,8 @@ export function LeadCreate({ pipelineId, stages, stageId, initialPhone, onClose,
         <div className="flex flex-col gap-1.5">
           <label htmlFor={ids.owner} className={LABEL}>Mas'ul</label>
           <select id={ids.owner} value={f.responsible_user_id} onChange={(e) => set({ responsible_user_id: e.target.value })} className={INPUT}>
-            <option value="">Belgilanmagan</option>
-            {users.filter((u) => u.is_active !== false).map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}
+            {seesAll && <option value="">Belgilanmagan</option>}
+            {users.filter((u) => u.is_active !== false && (seesAll || u.id === user?.id)).map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}
           </select>
         </div>
       </div>
