@@ -87,6 +87,15 @@ export function importText(template: string): string {
   return template.replace(/%[wd](?:\{\d+,\d+\})?/g, () => `{matn${++n}}`)
 }
 
+/** Eskiz's moderator may turn a word of a ready text into a hole ("Menejerimiz %w …"): the text we asked for is the approved
+ *  one, word for word. null = it has holes of its own, or its wording was changed. */
+export function plainText(template: string, original: string | null): string | null {
+  if (!original || /%[wd]|[{}]/.test(original)) return null
+  const re = squash(template).split(/(%[wd](?:\{\d+,\d+\})?)/).map((p) =>
+    /^%[wd]/.test(p) ? `\\S+(?: \\S+){0,${Number(p.match(/,(\d+)/)?.[1] ?? 1) - 1}}` : p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("")
+  return new RegExp(`^${re}$`).test(squash(original)) ? original : null
+}
+
 interface EskizTpl { id: number; template: string; original_text: string | null; status: string }
 let syncing: Promise<void> | null = null
 let lastSync = 0
@@ -118,18 +127,19 @@ export function syncTemplates(sql: Sql): Promise<void> {
     for (const e of r.result ?? []) {
       if (retired.has(e.id) || !e.template) continue   // replaced by an edit or deleted here — Eskiz can't delete it
       const original = e.original_text ?? e.template
+      const plain = plainText(e.template, e.original_text)
       const st = eskizState(e.status)
       const mine = ours.find((o) => o.eskiz_id === e.id)
-        ?? ours.find((o) => o.eskiz_id === null && o.pattern !== null && sameText(o.pattern, e.template))
+        ?? ours.find((o) => o.eskiz_id === null && o.pattern !== null && (sameText(o.pattern, e.template) || sameText(o.pattern, original)))
         ?? ours.find((o) => o.eskiz_id === null && o.status === "draft" && sameText(o.text, original))   // an old saved text Eskiz approved
       if (mine) {
-        await sql`update sms_templates set eskiz_id = ${e.id}, status = ${st}, pattern = ${e.template},
-                    text = ${mine.status === "draft" ? importText(e.template) : mine.text}, checked_at = now() where id = ${mine.id}`
+        const text = mine.status === "draft" ? plain ?? importText(e.template) : mine.text
+        await sql`update sms_templates set eskiz_id = ${e.id}, status = ${st}, pattern = ${plain && sameText(text, plain) ? plain : e.template}, text = ${text}, checked_at = now() where id = ${mine.id}`
         mine.eskiz_id = e.id
       } else {
         const title = squash(original).split(" ").slice(0, 5).join(" ")
         await sql`insert into sms_templates (title, text, status, eskiz_id, pattern, checked_at, created_by)
-                  values (${title || "Shablon"}, ${importText(e.template)}, ${st}, ${e.id}, ${e.template}, now(), null)
+                  values (${title || "Shablon"}, ${plain ?? importText(e.template)}, ${st}, ${e.id}, ${plain ?? e.template}, now(), null)
                   on conflict (eskiz_id) do nothing`
       }
     }
