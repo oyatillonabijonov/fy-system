@@ -13,10 +13,10 @@ DO $staff$ BEGIN
 END $staff$;
 UPDATE public.profiles SET role = 'admin'   WHERE id = '90000000-0000-0000-0000-00000000000a';
 UPDATE public.profiles SET role = 'manager' WHERE id = '90000000-0000-0000-0000-00000000000b';
-INSERT INTO public.user_permissions (user_id, module, can_view) VALUES
-  ('90000000-0000-0000-0000-00000000000b', 'sotuv-crmn', true),
-  ('90000000-0000-0000-0000-000000000001', 'sotuv-crmn', true),
-  ('90000000-0000-0000-0000-000000000002', 'sotuv-crmn', true);
+INSERT INTO public.user_permissions (user_id, module, can_view, can_edit) VALUES   -- the manager sees every bitim (126)
+  ('90000000-0000-0000-0000-00000000000b', 'sotuv-crmn', true, true),
+  ('90000000-0000-0000-0000-000000000001', 'sotuv-crmn', true, false),
+  ('90000000-0000-0000-0000-000000000002', 'sotuv-crmn', true, false);
 
 -- a voronka tied to an event with two tariffs, a client named by the phone, a bitim
 INSERT INTO public.events (id, name, date) VALUES ('e9000000-0000-0000-0000-000000000001', 'Biznes nonushta 90', '2026-11-28 03:30+00');

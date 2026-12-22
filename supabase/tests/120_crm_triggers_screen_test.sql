@@ -5,7 +5,7 @@ DO $staff$ BEGIN
   PERFORM pg_temp.make_staff('a1200000-0000-0000-0000-000000000001', 'seller120@fy.uz', 'Seller120', 'xodim');
   PERFORM pg_temp.make_staff('a1200000-0000-0000-0000-000000000002', 'nobody120@fy.uz', 'Nobody120', 'xodim');
 END $staff$;
-INSERT INTO public.user_permissions (user_id, module, can_view) VALUES ('a1200000-0000-0000-0000-000000000001', 'sotuv-crmn', true);
+INSERT INTO public.user_permissions (user_id, module, can_view, can_edit) VALUES ('a1200000-0000-0000-0000-000000000001', 'sotuv-crmn', true, true);   -- can_edit: sees every bitim (126)
 INSERT INTO public.crm_pipelines (id, name) VALUES ('c1200000-0000-0000-0000-000000000001', 'P120');
 INSERT INTO public.crm_stages (id, pipeline_id, name, sort_order) VALUES
   ('d1200000-0000-0000-0000-00000000000a', 'c1200000-0000-0000-0000-000000000001', 'A', 0),

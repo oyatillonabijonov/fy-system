@@ -261,7 +261,13 @@ export async function createLead(d: LeadDraft): Promise<string> {
   return data as string
 }
 
-export async function updateLead(id: string, patch: LeadPatch): Promise<void> {
+export async function updateLead(id: string, { responsible_user_id, ...patch }: LeadPatch): Promise<void> {
+  // 126: a function, because a seller may give away a bitim they then no longer see
+  if (responsible_user_id !== undefined) {
+    const { error } = await db.rpc("set_lead_owner", { p_lead: id, p_owner: responsible_user_id })
+    if (error) throw error
+  }
+  if (!Object.keys(patch).length) return
   const { error } = await db.from("crm_leads").update(patch).eq("id", id)
   if (error) throw error
 }
@@ -304,6 +310,13 @@ export async function findClientByPhone(phone: string): Promise<PhoneMatch | nul
     id: c.id, full_name: c.full_name,
     open: c.crm_leads.filter((l) => !l.is_won && !l.is_lost).map((l) => ({ id: l.id, name: l.name, pipeline: l.pipeline?.name ?? "", stage: l.stage?.name ?? "" })),
   }
+}
+
+/** 126: another seller already works with this number — a seller doesn't see whose bitim it is */
+export async function phoneWithOtherSeller(phone: string): Promise<boolean> {
+  const { data, error } = await db.rpc("phone_with_other_seller", { p_phone: phone })
+  if (error) throw error
+  return data === true
 }
 
 // ─── Lenta ───────────────────────────────────────────────────────────────────

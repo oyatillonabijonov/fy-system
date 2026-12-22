@@ -16,7 +16,7 @@ const no = async (tool: string, args: unknown) => { const r = await call(tool, a
 
 beforeAll(async () => {
   if (!sql) return
-  seller = await staff(sql, { modules: ["sotuv-crmn"] })
+  seller = await staff(sql, { modules: ["sotuv-crmn"], seesAll: true })
   outsider = await staff(sql, { modules: ["tadbirlar"] })
   await sql`insert into crm_pipelines (id, name) values (${pipe}, 'MCP T'), (${other}, 'MCP T2')`
   await sql`insert into crm_stages (id, pipeline_id, name, sort_order, is_lost) values (${s1}, ${pipe}, 'A', 0, false), (${s2}, ${pipe}, 'B', 1, false), (${lost}, ${pipe}, 'L', 2, true), (${foreign}, ${other}, 'X', 0, false)`

@@ -70,18 +70,20 @@ async function notify(sql: Sql, id: string, n: StaffNote, send: SendStaff): Prom
   else await sql`update crm_trigger_runs set status = 'failed', reason = ${error.slice(0, 300)}, result = result - 'chats' where id = ${id}`
 }
 
-let running = false
-export function startTriggers(sql: Sql): void {
+let running = false, again = false
+export async function startTriggers(sql: Sql): Promise<void> {
   const s = smsSettings(process.env)
   if (s.dryRun) console.log(`[triggers] SMS sinov rejimi (haqiqiy SMS faqat ${s.testPhones.length} ta sinov raqamiga)`)
-  setInterval(() => {
-    if (running) return
+  const tick = () => {
+    if (running) { again = true; return }
     running = true
     runTriggers(sql)
       .then(({ executed }) => { if (executed > 0) console.log(`[triggers] ${executed} bajarildi`) })
       .catch((e) => console.error(`[triggers] ${e instanceof Error ? e.message : e}`))
-      .finally(() => { running = false })
-  }, 30_000)
+      .finally(() => { running = false; if (again) { again = false; tick() } })
+  }
+  setInterval(tick, 30_000)
+  await sql.listen("crm_triggers", tick)   // 126: a run that is due at once doesn't wait for the tick
 }
 
 // ─── "Sinov SMS" (the trigger form): the approved text to a colleague's own phone ───

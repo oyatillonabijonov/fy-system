@@ -25,22 +25,30 @@ const TOUCHES: Record<string, string[] | "all"> = {
   tg_chats: ["telegram"], tg_messages: ["telegram"],
 }
 
+interface NewLead { id: string; name?: string; source?: string | null; created_by?: string | null; created_at: string; responsible_user_id?: string | null }
+
 /** Live updates: one realtime channel for the whole app. Another user's change refetches what shows
  *  it (cached pages too, so they're fresh when opened); a new lead is announced. Renders nothing. */
 export function LiveSync() {
-  const { user } = useAuth()
+  const { user, hasAccess, canEdit } = useAuth()
   const qc = useQueryClient()
   const uid = user?.id
+  const ownOnly = hasAccess("sotuv-crmn") && !canEdit("sotuv-crmn")   // 126
 
   useEffect(() => {
     if (!uid) return
     preloadNotify().catch(() => { /* falls back to the UI cue */ })
     let all = false
     let lastAnketa = 0
+    const told = new Set<string>()
     const dirty = new Set<string>()
     let timer: ReturnType<typeof setTimeout> | undefined
     // New leads that land together are announced once: one lead as before, several as a count
-    const leads = burst<{ name?: string; source?: string | null }>((got) => {
+    const leads = burst<NewLead>(async (all) => {
+      // a trigger may have given it to another seller a moment later: announce only what is still ours to see
+      const { data } = await (supabase as unknown as SupabaseClient).from("crm_leads").select("id").in("id", all.map((l) => l.id))
+      const got = data ? all.filter((l) => data.some((d) => d.id === l.id)) : all
+      if (!got.length) return
       if (got.length === 1) return toast.notify(`Yangi lid: ${got[0].name ?? ""}`, sourceLabel(got[0].source ?? null))
       const names = got.slice(0, 3).map((l) => l.name).filter(Boolean).join(", ")
       toast.notify(`${got.length} ta yangi lid`, got.length > 3 ? `${names} va yana ${got.length - 3} ta` : names)
@@ -61,9 +69,11 @@ export function LiveSync() {
         clearTimeout(timer)
         timer = setTimeout(flush, 400)
 
-        if (p.table === "crm_leads" && p.eventType === "INSERT") {
-          const lead = p.new as { name?: string; source?: string | null; created_by?: string | null }
-          if (lead.created_by !== uid) leads.add(lead)
+        if (p.table === "crm_leads" && p.eventType !== "DELETE") {
+          const lead = p.new as NewLead
+          // a seller hears of a new lead when it becomes theirs, which may be an update: the round robin's
+          const news = ownOnly ? lead.responsible_user_id === uid && Date.now() - Date.parse(lead.created_at) < 10 * 60_000 : p.eventType === "INSERT"
+          if (news && lead.created_by !== uid && !told.has(lead.id)) { told.add(lead.id); leads.add(lead) }
         }
         // 097: RLS delivers these rows only to Mijozlar users — they are the ones who approve
         // at most one sound a minute: a resend is a new row, and a QR at an event brings many at once
@@ -82,8 +92,10 @@ export function LiveSync() {
         }
       })
       .subscribe()
-    return () => { clearTimeout(timer); leads.cancel(); void supabase.removeChannel(ch) }
-  }, [uid, qc])
+    // Realtime tells the old owner nothing of a bitim they may no longer see, so their open lists look again by themselves
+    const recheck = ownOnly ? setInterval(() => { if (!document.hidden) void qc.invalidateQueries({ queryKey: ["sotuv"] }) }, 60_000) : undefined
+    return () => { clearInterval(recheck); clearTimeout(timer); leads.cancel(); void supabase.removeChannel(ch) }
+  }, [uid, ownOnly, qc])
 
   return null
 }

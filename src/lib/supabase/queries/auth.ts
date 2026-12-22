@@ -27,9 +27,6 @@ export const MODULES: { id: ModuleName; label: string; desc: string }[] = [
   { id: "sms",              label: "SMS",        desc: "Mijozlarga reklama va eslatma SMS'lari (Eskiz)" },
 ]
 
-/** The only module whose UI distinguishes view from edit (canEdit) */
-export const EDITABLE_MODULE: ModuleName = "tadbirlar-moliya"
-
 /** What an admin grants: module → can_edit */
 export type ModuleGrants = Partial<Record<ModuleName, boolean>>
 

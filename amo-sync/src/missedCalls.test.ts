@@ -35,10 +35,10 @@ test("messages go out 9:00–21:00 Tashkent (UTC+5)", () => {
 })
 
 describe("private message at once (089)", () => {
-  const subs = [{ id: "zuhra", chat: "1" }, { id: "ali", chat: "2" }]
-  test("the bitim owner alone when they switched it on, else everyone who did", () => {
+  const subs = [{ id: "zuhra", chat: "1" }, { id: "ali", chat: "2", all: true }]
+  test("the bitim owner alone when they switched it on, else those who see every bitim; no owner — everyone", () => {
     expect(dmTargets(subs, "zuhra")).toEqual([{ id: "zuhra", chat: "1" }])
-    expect(dmTargets(subs, "xayriniso")).toEqual(subs)
+    expect(dmTargets(subs, "xayriniso")).toEqual([subs[1]!])
     expect(dmTargets(subs, null)).toEqual(subs)
     expect(dmTargets([], "zuhra")).toEqual([])
   })

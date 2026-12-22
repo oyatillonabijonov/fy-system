@@ -349,11 +349,11 @@ function OwnerCfg({ cfg, onChange }: CfgProps) {
       <Field label={rr ? "Kimlar o'rtasida" : "Kimga"}>
         <div className="flex flex-wrap gap-1.5">
           {list.map((u) => {
-            const on = sel.includes(u.id)
+            const turns = sel.filter((x) => x === u.id).length, on = turns > 0   // a name may hold several turns (126)
             return (
               <button key={u.id} type="button" aria-pressed={on}
                 onClick={() => onChange({ users: rr ? (on ? sel.filter((x) => x !== u.id) : [...sel, u.id]) : [u.id] })}
-                className={`h-9 max-sm:h-11 px-3 rounded-full text-sm font-medium transition-colors ${on ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`}>{u.full_name}</button>
+                className={`h-9 max-sm:h-11 px-3 rounded-full text-sm font-medium transition-colors ${on ? "bg-accent text-ink-on-accent" : "bg-surface-sunken text-ink hover:bg-surface-sunken-hover"}`}>{u.full_name}{turns > 1 && ` ×${turns}`}</button>
             )
           })}
           {list.length === 0 && <p className="text-sm text-ink-muted">Sotuv bo'limida faol xodim yo'q</p>}
