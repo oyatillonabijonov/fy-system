@@ -20,6 +20,9 @@
 // of them, and everyone who pressed Start in the bot's private chat (profiles.telegram_chat_id) also gets the
 // reminder there — plus a "you have a new task" message once per person (task_assignees.dm_sent_at), with a
 // "✅ Bajarildi" button (taskbot.ts, callback td:<task id>) that closes the task for everyone.
+//
+// Birthdays (2026-12-22, profiles.birth_date, set in Hodimlar): at the report's hour the bot congratulates that day's
+// people in the groups that hear every project's report, and leaves them out of that day's report and reminders.
 
 import type { Sql } from "postgres"
 
@@ -52,6 +55,17 @@ function tashkentNow(): { day: string; hour: number; minute: number } {
   const t = new Date(Date.now() + 5 * 3600_000)
   return { day: t.toISOString().slice(0, 10), hour: t.getUTCHours(), minute: t.getUTCHours() * 60 + t.getUTCMinutes() }
 }
+
+/** The MM-DD birth dates celebrated on a day; 29 February on the 28th when the year has none */
+export function birthdayKeys(day: string): string[] {
+  const md = day.slice(5), leap = new Date(`${day.slice(0, 4)}-02-29T00:00:00Z`).getUTCDate() === 29
+  return md === "02-28" && !leap ? [md, "02-29"] : [md]
+}
+
+export const buildBirthday = (people: { owner: string | null; telegram: string | null }[]): string =>
+  `🎂 <b>Tug'ilgan kuningiz muborak</b>, ${people.map(who).join(", ")}!\n\nJamoa nomidan chin dildan tabriklaymiz 🎉\n\n` +
+  `🎁 Tizimdan sovg'a: siz bugun vazifalardan <b>ozodsiz</b>, eslatma ham yubormayman.\n\n` +
+  `Bugungi yagona vazifangiz: tortni kesish. Muddati: bugun, kechikish mumkin emas! 🍰`
 
 const SOON_MIN = 60   // "muddatga oz qoldi" — this long before the due time
 
@@ -180,8 +194,7 @@ async function sendAll(chats: string[], texts: string[]): Promise<number> {
 
 let busy = false
 
-async function taskDigest(sql: Sql): Promise<void> {
-  const { day, hour } = tashkentNow()
+export async function taskDigest(sql: Sql, { day, hour } = tashkentNow()): Promise<void> {
   if (hour < HOUR || busy) return
   busy = true
   try {
@@ -215,6 +228,7 @@ async function taskDigest(sql: Sql): Promise<void> {
         from tasks t left join task_assignees a on a.task_id = t.id left join profiles p on p.id = a.staff_id
         where t.status in ('todo', 'in_progress') and t.due_date <= ${day}::date + 1
           and (${scope}::uuid is null or t.project_id = ${scope}::uuid)
+          and (p.birth_date is null or to_char(p.birth_date, 'MM-DD') <> all(${birthdayKeys(day)}))   -- their day off
         order by owner nulls last, t.due_date, t.due_time nulls last, t.sort_order`
       // ponytail: a group that fails here misses that day's report (logged) — the others still get theirs
       if (events.length) sent += await sendAll(chats, buildDigest(day, events, yesterday, due))
@@ -230,6 +244,31 @@ async function taskDigest(sql: Sql): Promise<void> {
   }
 }
 
+let greeting = false
+
+/** Once a day at the report's hour. The day is marked even when nobody has a birthday, so a birth date typed in later
+ *  that day greets nobody a second time. */
+export async function birthdays(sql: Sql, { day, hour } = tashkentNow()): Promise<void> {
+  if (hour < HOUR || greeting) return
+  greeting = true
+  try {
+    const [last] = await sql<{ value: string | null }[]>`select value from amo_sync_state where key = 'birthday_date'`
+    if (last?.value === day) return
+    const people = await sql<{ owner: string; telegram: string | null }[]>`
+      select full_name as owner, nullif(btrim(telegram), '') as telegram from profiles
+      where is_active is distinct from false and to_char(birth_date, 'MM-DD') = any(${birthdayKeys(day)}) order by full_name`
+    const chats = (await groupsBy(sql, "task_digest")).get(null) ?? []
+    if (people.length && chats.length && !(await sendAll(chats, [buildBirthday(people)]))) return   // Telegram is down: the next minute tries again
+    await sql`insert into amo_sync_state (key, value, updated_at) values ('birthday_date', ${day}, now())
+              on conflict (key) do update set value = excluded.value, updated_at = now()`
+    if (people.length) console.log(`[tasks] tug'ilgan kun: ${people.map((p) => p.owner).join(", ")}`)
+  } catch (err) {
+    console.error(`[tasks] tug'ilgan kun: ${err instanceof Error ? err.message : String(err)}`)
+  } finally {
+    greeting = false
+  }
+}
+
 let reminding = false
 
 export async function taskReminders(sql: Sql): Promise<void> {
@@ -238,16 +277,22 @@ export async function taskReminders(sql: Sql): Promise<void> {
   try {
     const groups = await groupsBy(sql, "task_reminders")
     const { day, minute } = tashkentNow()
+    const off = birthdayKeys(day)
     const rows = await sql<ReminderRow[]>`
       select t.id, t.title, t.due_date::text as due, t.due_time::text as time,
              coalesce(p.full_name, t.assignee_name) as owner, nullif(btrim(p.telegram), '') as telegram,
              coalesce(e.name, pr.name) as event, t.section, t.project_id,
              coalesce((select json_agg(json_build_object('owner', q.full_name, 'telegram', nullif(btrim(q.telegram), ''), 'chat', q.telegram_chat_id::text)
                                 order by a.staff_id = t.assignee_id desc, a.created_at)
-                       from task_assignees a join profiles q on q.id = a.staff_id where a.task_id = t.id), '[]') as people
+                       from task_assignees a join profiles q on q.id = a.staff_id where a.task_id = t.id
+                         and (q.birth_date is null or to_char(q.birth_date, 'MM-DD') <> all(${off}))), '[]') as people
       from tasks t left join profiles p on p.id = t.assignee_id left join events e on e.id = t.event_id
            left join task_projects pr on pr.id = t.project_id
       where t.status in ('todo', 'in_progress') and t.due_time is not null and t.due_date <= ${day}::date + 1
+        -- everyone on it has a birthday today: silent (not claimed, so an open one is "late" tomorrow)
+        and (not exists (select 1 from task_assignees a where a.task_id = t.id)
+             or exists (select 1 from task_assignees a join profiles q on q.id = a.staff_id
+                        where a.task_id = t.id and (q.birth_date is null or to_char(q.birth_date, 'MM-DD') <> all(${off}))))
       order by t.due_date, t.due_time`
     if (!groups.size && !rows.some((r) => r.people?.some((p) => p.chat))) return
     const items: { row: ReminderRow; kind: ReminderKind; key: string }[] = []
@@ -329,7 +374,7 @@ export function startTaskDigest(sql: Sql): void {
     console.log("[tasks] TELEGRAM_BOT_TOKEN yo'q — vazifalar hisoboti o'chiq")
     return
   }
-  const tick = () => { void taskDigest(sql); void taskReminders(sql); void newTaskDms(sql) }
+  const tick = () => { void birthdays(sql); void taskDigest(sql); void taskReminders(sql); void newTaskDms(sql) }
   setInterval(tick, 60_000)
   tick()
   console.log(`[tasks] vazifalar hisoboti yoqildi (har kuni ${HOUR}:00) va muddat eslatmalari`)

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { buildDigest, buildReminders, reminderFor, forScope } from "./tasks"
+import { birthdayKeys, buildBirthday, buildDigest, buildReminders, reminderFor, forScope } from "./tasks"
 
 const ev = { name: "Tog' safari 7.0 | Amirsoy", start: "2026-10-23", done: 23, in_progress: 13, todo: 17, failed: 2 }
 
@@ -62,4 +62,12 @@ test("a group tied to a project only hears about that project; other groups hear
   const rows = [{ id: "a", project_id: null }, { id: "b", project_id: "p1" }, { id: "c", project_id: "p2" }]
   expect(forScope(rows, "p1").map((r) => r.id)).toEqual(["b"])
   expect(forScope(rows, null).map((r) => r.id)).toEqual(["a", "b", "c"])
+})
+
+test("birthdays: the day's own date, and 29 February on the 28th only when the year has none", () => {
+  expect(birthdayKeys("2026-12-22")).toEqual(["12-22"])
+  expect(birthdayKeys("2027-02-28")).toEqual(["02-28", "02-29"])
+  expect(birthdayKeys("2028-02-28")).toEqual(["02-28"])
+  expect(birthdayKeys("2028-02-29")).toEqual(["02-29"])
+  expect(buildBirthday([{ owner: "Ali", telegram: "ali" }, { owner: "Vali <b>", telegram: null }])).toContain("@ali, <b>Vali &lt;b&gt;</b>!")
 })
