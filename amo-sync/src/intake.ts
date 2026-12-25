@@ -206,6 +206,8 @@ export async function handleSiteLead(req: Request, sql: Sql, source: string, url
     if (Object.keys(raw).length === 1 && raw.test) return new Response("ok")   // Tilda's "check webhook" ping
     const split = splitAttribution(raw, url.searchParams)
     const { fields, capi } = splitCapi(split.fields)
+    const isApp = fields.source === "ilova"
+    if (isApp) delete fields.source
 
     // The site sends one event_id per filled form: the same id again is a retried request (the answer was
     // lost on the way), not a new application — same bitim, no second feed row, the stored verdict
@@ -229,7 +231,10 @@ export async function handleSiteLead(req: Request, sql: Sql, source: string, url
       if (Object.values(raw).some((v) => v.trim())) await logFailure(sql, source, raw, text, "name va phone majburiy")
       return Response.json({ ok: false, error: "name va phone majburiy" }, { status: 400, headers: CORS })
     }
-    const r = await intake(sql, source, token, lead, raw, url.searchParams.get("voronka"), split.attribution)
+    // The FY app posts to the site's address with source=ilova (127): the bitim says "Ilova", not "Sayt"
+    const [app] = source === "sayt" && isApp ? await sql<{ token: string }[]>`
+      select a.token from crm_lead_sources a join crm_lead_sources s on s.id = 'sayt' and s.token = ${token} where a.id = 'ilova'` : []
+    const r = await intake(sql, app ? "ilova" : source, app?.token ?? token, lead, raw, url.searchParams.get("voronka"), split.attribution)
     const qualified = r.lead_id ? await scoreBitim(sql, source, r.lead_id, fields, { ...capi, ...clientMeta(req.headers) }) : undefined
     return Response.json({ ok: true, duplicate: !!r.duplicate, ...(qualified === undefined ? {} : { qualified }) }, { headers: CORS })
   } catch (e) {
