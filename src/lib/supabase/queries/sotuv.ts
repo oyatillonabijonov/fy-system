@@ -104,6 +104,7 @@ export const SOURCES: { id: string; label: string }[] = [
   { id: "telegram", label: "Telegram" },
   { id: "facebook", label: "Facebook" },
   { id: "sayt", label: "Sayt" },
+  { id: "ilova", label: "Ilova" },
   { id: "tavsiya", label: "Tavsiya" },
   // form sources (073) — set by the intake, shown as is
   { id: "tilda", label: "Tilda" },

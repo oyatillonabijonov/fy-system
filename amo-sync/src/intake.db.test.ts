@@ -36,7 +36,40 @@ afterAll(async () => {
   await sql`delete from crm_leads where pipeline_id in (${pipeA}, ${pipeB})`
   await sql`delete from crm_pipelines where id in (${pipeA}, ${pipeB})`
   await sql`delete from clients where phone like '+99890999%'`
-  await sql`delete from webhook_logs where source in ('sayt', 'fb-lead')`
+  await sql`delete from webhook_logs where source in ('sayt', 'ilova', 'fb-lead')`
+})
+
+describe("the FY app's applications (source=ilova)", () => {
+  const app = (phone: string, extra: Record<string, string> = {}) => ({ name: "Aziza", phone, comment: "Ilovadan ariza: «Tog' safari»", ...extra })
+  const bitim = async (phone: string) => (await sql!<{ source: string; client: string; pipeline_id: string; ks: string[]; note: string }[]>`
+    select l.source, c.source as client, l.pipeline_id, array(select f->>'k' from jsonb_array_elements(l.fields) f) as ks,
+      (select n.text from crm_notes n where n.lead_id = l.id and n.kind = 'lead' order by n.created_at desc limit 1) as note
+    from crm_leads l join clients c on c.id = l.client_id where c.phone = ${phone}`)[0]
+
+  run("the bitim says Ilova and lands in the event's voronka; the marker isn't a form answer", async () => {
+    expect((await post(app("+998909990401", { source: "ilova" }), { pipe: pipeB })).status).toBe(200)
+    const b = await bitim("+998909990401")
+    expect([b.source, b.client, b.pipeline_id, b.ks]).toEqual(["ilova", "ilova", pipeB, ["comment"]])
+    expect(b.note).toStartWith("Murojaat · Ilova")
+  })
+  run("a second application on an open bitim is noted as Ilova too; a site bitim keeps its own source", async () => {
+    await post(app("+998909990405"))
+    expect(await (await post(app("+998909990405", { source: "ilova" }))).json()).toMatchObject({ ok: true, duplicate: true })
+    const b = await bitim("+998909990405")
+    expect(b.source).toBe("sayt")
+    expect(b.note).toStartWith("Qayta murojaat · Ilova")
+  })
+  run("without the field, or with any other value, it stays Sayt", async () => {
+    await post(app("+998909990402"))
+    await post(app("+998909990403", { source: "banner" }))
+    expect((await bitim("+998909990402")).source).toBe("sayt")
+    const b = await bitim("+998909990403")
+    expect([b.source, b.ks]).toEqual(["sayt", ["comment", "source"]])
+  })
+  run("a wrong token is still refused", async () => {
+    expect((await post(app("+998909990404", { source: "ilova" }), { token: "xato" })).status).toBe(403)
+    expect(await bitim("+998909990404")).toBeUndefined()
+  })
 })
 
 describe("lead is kept and the site hears ok", () => {
