@@ -55,6 +55,8 @@ interface Creds { ext: string; login: string; password: string; socketUrl: strin
 
 const Ctx = createContext<PhoneCtx | null>(null)
 const END = ["hangup", "destroy", "purge"]
+/** /hooks/pbx/me: this person has no browser phone */
+const NO_LINE = ["no_ext", "no_webrtc", "forbidden", "pbx_off"]
 
 /** PBX dial string: Uzbek numbers as 9 local digits (how the team's calls go out today), others as digits */
 const dialString = (phone: string) => {
@@ -128,9 +130,18 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
 
     ;(async () => {
       setStatus("connecting")
-      let creds: Creds
-      try { creds = await pbxApi<Creds>("me") } catch { if (!disposed) setStatus("off"); return }
-      if (disposed) return
+      let creds: Creds | null = null
+      while (!creds) {
+        try { creds = await pbxApi<Creds>("me") } catch (e) {
+          if (disposed) return
+          // "You have no line" is an answer. Anything else is a blink of the network or the PBX: ask again, or the line
+          // stays off until the page is reloaded and callers find nobody
+          if (e instanceof Error && NO_LINE.includes(e.message)) { setStatus("off"); return }
+          setStatus("offline")
+          await new Promise((r) => setTimeout(r, 10_000))
+        }
+        if (disposed) return
+      }
       setExt(creds.ext)
       void preloadRing().catch(() => { /* the fallback ring is used */ })
       const { Verto } = await import("@xswitch/rtc")
