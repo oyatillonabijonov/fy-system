@@ -53,6 +53,14 @@ export async function getFyPushes(): Promise<Record<string, FyPush>> {
   for (const r of data as (FyPush & { event_id: string })[]) out[r.event_id] ??= r
   return out
 }
+/** An open report from the app; target = the reported text (a story: image path, then text), null = already deleted */
+export type FyReport = {
+  id: string; kind: "member" | "post" | "comment" | "message" | "request" | "story"; targetId: string
+  reason: string; createdAt: string; reporter: { id: string; name: string; phone: string }; target: string | null
+}
+export const getFyReports = () => fyHook<FyReport[]>("reports")
+export const closeFyReport = (id: string, action: "delete" | "keep") => fyHook<{ ok: true }>(`reports/${id}/${action}`, {})
+
 export const sendFyAnnouncement = (text: string, href: string) => fyHook<{ sent: number }>("announce", { text, href })
 
 /** The latest push of the event itself (null = never queued) */

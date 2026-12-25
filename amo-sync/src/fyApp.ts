@@ -9,6 +9,9 @@
 //   GET  /hooks/fy/overview                   tadbirlar → {stats, registrations: {event id: rows}} for the Ilova page
 //   GET  /hooks/fy/registrations/<event id>   tadbirlar → the app's sign-ups and applications
 //   POST /hooks/fy/announce {text, href?}      admin     → {sent}, kept in fy_app_announcements (106)
+//   GET  /hooks/fy/reports                    admin     → the app's open reports (shikoyatlar), oldest first
+//   POST /hooks/fy/reports/<id>/delete        admin     → deletes the reported item, closes every report on it
+//   POST /hooks/fy/reports/<id>/keep          admin     → closes the report, the item stays
 // No FY_ADMIN_TOKEN = off; rows wait. The token goes only in the Authorization header.
 
 import type { Sql } from "postgres"
@@ -65,7 +68,7 @@ async function call(method: string, path: string, body?: unknown): Promise<{ sta
       headers: { Authorization: `Bearer ${TOKEN}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    return { status: res.status, text: (await res.text().catch(() => "")).slice(0, 500) }
+    return { status: res.status, text: await res.text().catch(() => "") }
   } catch (e) {
     return { status: 0, text: e instanceof Error ? e.message.slice(0, 200) : String(e) }
   }
@@ -104,7 +107,7 @@ async function tick(sql: Sql): Promise<void> {
       const v = verdict(r.status)
       const wait = v === "retry" ? retryAfterMin(d.attempts + 1) : null
       const status = v === "sent" ? "sent" : v === "failed" || wait === null ? "failed" : "pending"
-      const response = `${r.status} ${r.text}`.trim()
+      const response = `${r.status} ${r.text}`.trim().slice(0, 500)
       // A change made while this was on its way bumped next_try_at (fy_app_queue): leave the row pending,
       // the next tick sends the newer state
       const done = await sql`update fy_app_outbox set status = ${status}, attempts = attempts + 1, response = ${response},
@@ -124,6 +127,31 @@ export function startFyApp(sql: Sql): void {
   if (!TOKEN) { console.log("[fy-app] FY_ADMIN_TOKEN yo'q — ilovaga yuborish o'chiq (navbat kutadi)"); return }
   setInterval(() => void tick(sql).catch((e) => console.error(`[fy-app] ${e instanceof Error ? e.message : e}`)), 30_000)
   console.log("[fy-app] FY ilovasiga tadbirlar yuboriladi")
+}
+
+// ─── Reports (App Store 1.2: handled within 24 hours) ─────────────────────────
+
+/** What a member can report → where the app deletes it */
+const REPORTED: Record<string, string> = {
+  post: "posts", comment: "comments", story: "stories", message: "messages", request: "requests", member: "members",
+}
+interface Report { id: string; kind: string; targetId: string }
+
+/** What to delete is read from the app's own report, never from the browser. "gone" = already handled */
+export async function closeReport(id: string, remove: boolean, api = call): Promise<"ok" | "gone" | "error"> {
+  const r = await api("GET", "/admin/reports")
+  if (r.status !== 200) return "error"
+  const open = JSON.parse(r.text) as Report[]
+  const report = open.find((x) => x.id === id)
+  if (!report) return "gone"
+  let close = [report]
+  if (remove) {
+    const path = REPORTED[report.kind]
+    if (!path || verdict((await api("DELETE", `/admin/${path}/${report.targetId}`)).status) !== "sent") return "error"
+    close = open.filter((x) => x.kind === report.kind && x.targetId === report.targetId)
+  }
+  const done = await Promise.all(close.map((x) => api("POST", `/admin/reports/${x.id}/resolve`)))
+  return done.every((d) => verdict(d.status) === "sent") ? "ok" : "error"
 }
 
 // ─── The browser's side ──────────────────────────────────────────────────────
@@ -176,6 +204,19 @@ export async function handleFy(req: Request, sql: Sql, path: string): Promise<Re
     await sql`insert into fy_app_announcements (text, href, sent, created_by) values (${text}, ${href}, ${sent}, ${uid})`
       .catch((e) => console.error(`[fy-app] e'lon tarixga yozilmadi: ${e instanceof Error ? e.message : e}`))
     return new Response(r.text, { headers: { ...CORS, "content-type": "application/json", "cache-control": "no-store" } })
+  }
+  if (path === "reports" && req.method === "GET") {
+    if (!me?.admin) return json({ error: "forbidden" }, 403)
+    const r = await call("GET", "/admin/reports")
+    if (r.status !== 200) { console.error(`[fy-app] reports: ${r.status} ${r.text.slice(0, 200)}`); return json({ error: "fy_error" }, 502) }
+    return new Response(r.text, { headers: { ...CORS, "content-type": "application/json", "cache-control": "no-store" } })
+  }
+  const rep = path.match(/^reports\/([\w-]+)\/(delete|keep)$/)
+  if (rep && req.method === "POST") {
+    if (!me?.admin) return json({ error: "forbidden" }, 403)
+    const result = await closeReport(rep[1], rep[2] === "delete")
+    console.log(`[fy-app] shikoyat ${rep[1].slice(0, 8)} ${rep[2]} ${result}, xodim ${uid.slice(0, 8)}`)
+    return result === "error" ? json({ error: "fy_error" }, 502) : json({ ok: true })
   }
   return json({ error: "not_found" }, 404)
 }

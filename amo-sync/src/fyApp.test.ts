@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { eventBody, retryAfterMin, verdict, type EventRow } from "./fyApp"
+import { closeReport, eventBody, retryAfterMin, verdict, type EventRow } from "./fyApp"
 
 const base: EventRow = {
   id: "e1", name: "Biznes nonushta 12", description: "Tavsif", location: "Hilton", cover_image: "https://api.x/storage/v1/object/public/event-covers/a.jpg",
@@ -37,5 +37,45 @@ describe("verdict / retry", () => {
   })
   test("1, 5, 15, 60 minutes, then give up", () => {
     expect([1, 2, 3, 4, 5].map(retryAfterMin)).toEqual([1, 5, 15, 60, null])
+  })
+})
+
+describe("closeReport", () => {
+  const reports = [
+    { id: "r1", kind: "comment", targetId: "c1" }, { id: "r2", kind: "comment", targetId: "c1" },
+    { id: "r3", kind: "story", targetId: "s1" }, { id: "r4", kind: "yangi", targetId: "x1" },
+  ]
+  const app = (fail = "") => {
+    const calls: string[] = []
+    const api = async (method: string, path: string) => {
+      if (method === "GET") return { status: 200, text: JSON.stringify(reports) }
+      calls.push(`${method} ${path}`)
+      return { status: method === fail ? 500 : 204, text: "" }
+    }
+    return { api, calls }
+  }
+  test("deletes a comment and closes every report on it", async () => {
+    const { api, calls } = app()
+    expect(await closeReport("r1", true, api)).toBe("ok")
+    expect(calls).toEqual(["DELETE /admin/comments/c1", "POST /admin/reports/r1/resolve", "POST /admin/reports/r2/resolve"])
+  })
+  test("deletes a story", async () => {
+    const { api, calls } = app()
+    expect(await closeReport("r3", true, api)).toBe("ok")
+    expect(calls).toEqual(["DELETE /admin/stories/s1", "POST /admin/reports/r3/resolve"])
+  })
+  test("keep closes only that report and deletes nothing", async () => {
+    const { api, calls } = app()
+    expect(await closeReport("r1", false, api)).toBe("ok")
+    expect(calls).toEqual(["POST /admin/reports/r1/resolve"])
+  })
+  test("a failed delete leaves the report open; an unknown kind deletes nothing; a handled one is gone", async () => {
+    const broken = app("DELETE")
+    expect(await closeReport("r1", true, broken.api)).toBe("error")
+    expect(broken.calls).toEqual(["DELETE /admin/comments/c1"])
+    const { api, calls } = app()
+    expect(await closeReport("r4", true, api)).toBe("error")
+    expect(await closeReport("r9", true, api)).toBe("gone")
+    expect(calls).toEqual([])
   })
 })

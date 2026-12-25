@@ -1,6 +1,6 @@
 // Ilova — the FY members' app from the ERP side (105/106; variant A "Boshqaruv markazi", chosen 2026-11-19):
 // four numbers, the app's sign-ups over 30 days, every event with its show/hide switch and push status,
-// and the announcements sent. Sign-ups come from the app through amo-sync (/hooks/fy/overview).
+// the members' reports (admins) and the announcements sent. Sign-ups come from the app through amo-sync (/hooks/fy/overview).
 import { useMemo, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Megaphone, Plus, DeviceMobile, CaretRight } from "@phosphor-icons/react"
@@ -9,6 +9,7 @@ import { useEvents, EVENTS_KEY } from "@/hooks/useEvents"
 import { updateEvent, type Event } from "@/lib/supabase/queries/events"
 import { getFyAnnouncements, getFyOverview, getFyPushes, type FyPush, type FyRegistration } from "@/lib/supabase/queries/fyApp"
 import { AnnounceSheet, RegistrationsSheet, FY_PUSH_KEY, FY_ANN_KEY, FY_OVERVIEW_KEY } from "@/components/events/FyApp"
+import { ReportsCard } from "@/components/events/FyReports"
 import { CreateEventDrawer } from "@/components/events/CreateEventDrawer"
 import { Card, Empty } from "@/components/dashboard/pieces"
 import { EChartsLineChart, type ChartConfig } from "@/components/evilcharts/charts/echarts-line-chart"
@@ -142,6 +143,8 @@ export function Ilova() {
         <Kpi label="Arizalar" value={loadingOverview ? "…" : applied} note="To'lov kutilmoqda" />
         <Kpi label="Yozilganlar" value={loadingOverview ? "…" : registered} note={`${week} ta yangi yozuv oxirgi 7 kunda`} />
       </div>
+
+      {isAdmin && <ReportsCard now={now} />}
 
       <Card title="Ilovadan yozilishlar" aside={`${DAYS} kun · Toshkent vaqti`}>
         {overviewError ? <Empty text={overviewError instanceof Error ? overviewError.message : "Ilova javob bermadi"} />
