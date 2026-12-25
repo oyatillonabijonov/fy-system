@@ -36,8 +36,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const currentUserIdRef = useRef<string | null>(null)
 
   // `quiet`: a retry behind the "no connection" screen — no loading orb over it
+  const pending = useRef(0)
   const loadUser = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
+    pending.current++
+    // The library keeps trying for half a minute before it answers: say "no connection" sooner, it goes on asking behind
+    const slow = setTimeout(() => { setOffline(true); setLoading(false) }, 10_000)
     try {
       let profile = await getCurrentProfile()
       // A session that outlived its account's deactivation is ended here (RLS already blocks the data)
@@ -52,10 +56,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setPermissions(perms)
       setOffline(false)
     } catch (e) {
-      if (!(e instanceof Unreachable)) throw e
+      // Any failure = "couldn't ask", never "signed out": besides Unreachable, a sign-in request that waits over 5 s has its
+      // lock taken by the next one (or by another tab) and fails with an AbortError — that opened the login page.
       // The session is still in the browser; whoever was loaded stays loaded
+      if (!(e instanceof Unreachable)) console.error(e)
       setOffline(true)
     } finally {
+      clearTimeout(slow)
+      pending.current--
       setLoading(false)
     }
   }, [])
@@ -63,7 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // No connection: keep asking, so the page comes back by itself and nobody has to sign in again
   useEffect(() => {
     if (!offline) return
-    const again = () => void loadUser(true)
+    const again = () => { if (!pending.current) void loadUser(true) }   // two at once take the lock from each other
     const id = setInterval(again, 5000)
     window.addEventListener("online", again)
     return () => { clearInterval(id); window.removeEventListener("online", again) }
