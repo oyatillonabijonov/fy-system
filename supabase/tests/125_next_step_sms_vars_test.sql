@@ -136,10 +136,10 @@ DO $$ DECLARE v text := pg_temp.work(); BEGIN
   IF v <> 'skipped:Mijoz hali to''lamagan;' THEN RAISE EXCEPTION 'TEST 5.5 FAILED: %', v; END IF;
 END $$;
 
--- 6. an SMS that waited for the morning is filled again
+-- 6. an SMS that waited for the morning is filled again (tomorrow evening: today's 20:00 may already be behind us)
 UPDATE public.sms_templates SET kind = 'promo' WHERE id = '71250000-0000-0000-0000-000000000001';
 UPDATE public.crm_leads SET stage_id = '51250000-0000-0000-0000-000000000003' WHERE id = 'b1250000-0000-0000-0000-000000000001';
-DO $$ DECLARE r bigint; mid bigint; v_eve timestamptz := ((now() AT TIME ZONE 'Asia/Tashkent')::date + time '20:00') AT TIME ZONE 'Asia/Tashkent'; j jsonb; BEGIN
+DO $$ DECLARE r bigint; mid bigint; v_eve timestamptz := ((now() AT TIME ZONE 'Asia/Tashkent')::date + 1 + time '20:00') AT TIME ZONE 'Asia/Tashkent'; j jsonb; BEGIN
   UPDATE public.event_participants SET paid = 6100000 WHERE id = '91250000-0000-0000-0000-000000000001';
   SELECT public.crm_trigger_claim(20) INTO r;
   j := public.crm_trigger_execute(r, false, '{}', v_eve);
