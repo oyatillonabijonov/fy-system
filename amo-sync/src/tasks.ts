@@ -107,7 +107,7 @@ export function buildReminders(day: string, items: { row: ReminderRow; kind: Rem
     }
   }
   const late = items.filter((i) => i.kind === "late").map((i) => i.row).sort((a, b) => (a.due < b.due ? -1 : 1))[0]
-  const joke = late && lateJoke(days(late.due, day), day, late.title)
+  const joke = late && lateJoke(days(late.due, day), day, late.title, [late.owner, ...(late.people ?? []).map((p) => p.owner)])
   if (joke) out.push(`<i>${joke}</i>`)
   if (items.some((i) => i.kind !== "soon")) out.push("Bo'lgan bo'lsa, shu xabarga javob qilib «bo'ldim» deb yozing, o'zim yopib qo'yaman.")
   return out.join("\n")
