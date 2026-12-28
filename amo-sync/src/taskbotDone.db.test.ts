@@ -1,6 +1,7 @@
 // "Bo'ldim" in Telegram closes the task (2026-12-28): replies to reminders and the morning report, a bare message after
 // a reminder, the way back. Telegram is a recorder (fetch), nothing leaves the machine. Throwaway stand only.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test"
+import { sometimes } from "./humor"
 import { staff, testSql } from "./mcp/testdb"
 
 process.env.TELEGRAM_BOT_TOKEN = "test-token"
@@ -54,12 +55,22 @@ test.skipIf(!testSql)("a reply to a reminder closes that task, and the button op
   await handleMessage(sql, msg("Qiboganman😅", "Nur_Test", reminder("Asaxiy matnlari")), BOT)
   expect(await status(id)).toEqual({ status: "done", completed_by: nuriddin })
   expect((await status(stays)).status).toBe("todo")
-  expect(sent[0]!.text).toContain("Bajarildi deb belgilandi")
   const undo = sent[0]!.reply_markup!.inline_keyboard[0]![0]!.callback_data!
   await handleTaskUndo(sql, press(undo, "other_test", sent[0]!))
   expect((await status(id)).status).toBe("done")   // not theirs
   await handleTaskUndo(sql, press(undo, "nur_test", sent[0]!))
   expect((await status(id)).status).toBe("todo")
+})
+
+test.skipIf(!testSql)("a joke comes alone, the status text only without one; the way back is under both", async () => {
+  const day = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10)
+  const titles = Array.from({ length: 30 }, (_, i) => `Ish ${i}`)
+  const funny = titles.find((t) => sometimes(day, t))!, plain = titles.find((t) => !sometimes(day, t))!
+  for (const t of [funny, plain]) { await task(t); await handleMessage(sql, msg("bo'ldim", "nur_test", reminder(t)), BOT) }
+  expect(sent[0]!.text).not.toContain("Bajarildi")
+  expect(sent[0]!.text).not.toContain(funny)
+  expect(sent[1]!.text).toBe(`✅ <b>Bajarildi deb belgilandi</b>\n${plain}`)
+  for (const m of sent) expect(m.reply_markup!.inline_keyboard[0]![0]!.callback_data).toStartWith("tu:")
 })
 
 test.skipIf(!testSql)("somebody else's task, a promise, and 'hozir qilaman' close nothing", async () => {

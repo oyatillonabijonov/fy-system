@@ -251,7 +251,7 @@ const findStaff = async (sql: Sql, username: string | undefined) => (await sql<P
 const PICK_MAX = 10   // buttons under "which one?"
 const RECENT = "2 hours"   // a bare "bo'ldim" answers a reminder at most this old
 
-/** Marks tasks done, answers with a joke and a way back */
+/** Marks tasks done, answers with a joke or the status, and a way back */
 async function closeTasks(sql: Sql, msg: TgMessage, who: Person, ids: string[]): Promise<void> {
   const day = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10)
   const done = await sql<{ id: string; title: string; early: boolean | null }[]>`
@@ -262,7 +262,8 @@ async function closeTasks(sql: Sql, msg: TgMessage, who: Person, ids: string[]):
     select count(*)::int as today from tasks where status = 'done' and completed_by = ${who.id}
       and (completed_at at time zone 'Asia/Tashkent')::date = ${day}::date`
   const joke = today >= 5 && today - done.length < 5 ? FIVE_JOKE : doneJoke(esc(who.full_name.split(" ")[0]), done[0].early, day, done[0].title)
-  await reply(msg, `✅ <b>Bajarildi deb belgilandi</b>\n${done.map((t) => esc(t.title)).join("\n")}${joke ? `\n\n<i>${joke}</i>` : ""}`,
+  // A joke stands alone, without the status text (the owner's choice); the button still says the task was closed
+  await reply(msg, joke ?? `✅ <b>Bajarildi deb belgilandi</b>\n${done.map((t) => esc(t.title)).join("\n")}`,
     done.map((t, i) => [{ text: done.length === 1 ? "↩️ Hali bajarilmagan" : `↩️ ${i + 1}-si hali bajarilmagan`, callback_data: `tu:${t.id}` }]))
   console.log(`[taskbot] ${who.full_name}: bajarildi — ${done.map((t) => t.title).join(", ")}`)
 }
