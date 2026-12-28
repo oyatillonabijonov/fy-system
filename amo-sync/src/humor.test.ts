@@ -12,6 +12,13 @@ test("about one message in three carries a joke, and every line gets its turn", 
   expect(done).toEqual(new Set([null, "Yoooooggeeeeee", "Muddatidan oldin-a? Kim bu, Nuriddinni qayerga yashirdingiz?"]))
 })
 
+test("the Hojimuqon line comes only after a week, and never on his own task", () => {
+  const seen = (late: number, who: string) => days.some((d) => lateJoke(late, d, "Banner", [who])?.includes("Hojimuqon"))
+  expect(seen(7, "Nuriddin Mo'sajonov")).toBe(true)
+  expect(seen(6, "Nuriddin Mo'sajonov")).toBe(false)
+  expect(seen(7, "Hojimuqon Xalilov")).toBe(false)
+})
+
 test("Friday's message leaves out whoever is missing", () => {
   expect(buildWeek(null, null)).toBeNull()
   expect(buildWeek({ name: "@a", done: 7 }, null)).not.toContain("🐢")

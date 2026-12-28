@@ -20,9 +20,13 @@ const SILENT = [   // a week and more
   "Bu vazifa tez orada maktabga boradi, sumka tayyorlab qo'yaylik 🎒",
   "Arxeologlar bu vazifaga qiziqib qolishdi 🏺",
 ]
-/** Under an overdue reminder; late = days */
-export const lateJoke = (late: number, day: string, seed: string): string | null =>
-  sometimes(day, seed) ? pick(late < 7 ? LATE : SILENT, day, seed) : null
+const HOJIMUQON = "Shuncha vaqt o'tib ketdi... Hojimuqon ham bizdan tez ishlaydi 🐢"
+/** Under an overdue reminder; late = days, people = who is on the task (Hojimuqon isn't compared with himself) */
+export function lateJoke(late: number, day: string, seed: string, people: (string | null)[] = []): string | null {
+  if (!sometimes(day, seed)) return null
+  if (late < 7) return pick(LATE, day, seed)
+  return pick(people.some((p) => p?.includes("Hojimuqon")) ? SILENT : [...SILENT, HOJIMUQON], day, seed)
+}
 
 const YOGE = "Yoooooggeeeeee"
 /** Under a closed task. early: before its deadline, false: after it, null: it had none */
