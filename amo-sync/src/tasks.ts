@@ -24,10 +24,15 @@
 // Birthdays (2026-12-22, profiles.birth_date, set in Hodimlar): at the report's hour the bot congratulates that day's
 // people in the groups that hear every project's report, and leaves them out of that day's report and reminders.
 
+//
+// Jokes (2026-12-28, humor.ts): now and then a line under an overdue reminder, and Friday evening's hero and turtle.
+
 import type { Sql } from "postgres"
+import { buildWeek, lateJoke } from "./humor"
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN ?? ""
 const HOUR = Number(process.env.TASKS_DIGEST_HOUR ?? "9")
+const WEEK_HOUR = 18      // Friday's hero and turtle
 const LIMIT = 3900        // Telegram caps a message at 4096 chars
 const YESTERDAY_MAX = 10  // "Kecha bajarildi" list length
 
@@ -101,6 +106,10 @@ export function buildReminders(day: string, items: { row: ReminderRow; kind: Rem
       out.push(`<blockquote>${r.people?.length ? r.people.map(who).join(", ") : who(r)}\n${esc(r.title)} · ${when}${where}</blockquote>`)
     }
   }
+  const late = items.filter((i) => i.kind === "late").map((i) => i.row).sort((a, b) => (a.due < b.due ? -1 : 1))[0]
+  const joke = late && lateJoke(days(late.due, day), day, late.title)
+  if (joke) out.push(`<i>${joke}</i>`)
+  if (items.some((i) => i.kind !== "soon")) out.push("Bo'lgan bo'lsa, shu xabarga javob qilib «bo'ldim» deb yozing, o'zim yopib qo'yaman.")
   return out.join("\n")
 }
 
@@ -269,6 +278,41 @@ export async function birthdays(sql: Sql, { day, hour } = tashkentNow()): Promis
   }
 }
 
+let joking = false
+
+/** Friday evening, once, to the groups that hear every project's report: who closed the most in 7 days, and who (another
+ *  person, no birthday today) has the most overdue tasks */
+export async function weekResults(sql: Sql, { day, hour } = tashkentNow()): Promise<void> {
+  if (hour < WEEK_HOUR || joking || new Date(`${day}T00:00:00Z`).getUTCDay() !== 5) return
+  joking = true
+  try {
+    const [last] = await sql<{ value: string | null }[]>`select value from amo_sync_state where key = 'tasks_week_date'`
+    if (last?.value === day) return
+    const [hero] = await sql<{ id: string; owner: string; telegram: string | null; n: number }[]>`
+      select p.id, p.full_name as owner, nullif(btrim(p.telegram), '') as telegram, count(*)::int as n
+      from tasks t join task_assignees a on a.task_id = t.id join profiles p on p.id = a.staff_id
+      where t.status = 'done' and (t.completed_at at time zone 'Asia/Tashkent')::date > ${day}::date - 7
+        and p.is_active is distinct from false
+      group by p.id order by n desc, p.full_name limit 1`
+    const [turtle] = await sql<{ owner: string; telegram: string | null; n: number }[]>`
+      select p.full_name as owner, nullif(btrim(p.telegram), '') as telegram, count(*)::int as n
+      from tasks t join task_assignees a on a.task_id = t.id join profiles p on p.id = a.staff_id
+      where t.status in ('todo', 'in_progress') and t.due_date < ${day}::date
+        and p.is_active is distinct from false and p.id is distinct from ${hero?.id ?? null}::uuid
+        and (p.birth_date is null or to_char(p.birth_date, 'MM-DD') <> all(${birthdayKeys(day)}))
+      group by p.id order by n desc, min(t.due_date), p.full_name limit 1`
+    const text = buildWeek(hero ? { name: who(hero), done: hero.n } : null, turtle ? { name: who(turtle), overdue: turtle.n } : null)
+    const chats = (await groupsBy(sql, "task_digest")).get(null) ?? []
+    if (text && chats.length && !(await sendAll(chats, [text]))) return   // Telegram is down: the next minute tries again
+    await sql`insert into amo_sync_state (key, value, updated_at) values ('tasks_week_date', ${day}, now())
+              on conflict (key) do update set value = excluded.value, updated_at = now()`
+  } catch (err) {
+    console.error(`[tasks] hafta yakuni: ${err instanceof Error ? err.message : String(err)}`)
+  } finally {
+    joking = false
+  }
+}
+
 let reminding = false
 
 export async function taskReminders(sql: Sql): Promise<void> {
@@ -374,7 +418,7 @@ export function startTaskDigest(sql: Sql): void {
     console.log("[tasks] TELEGRAM_BOT_TOKEN yo'q — vazifalar hisoboti o'chiq")
     return
   }
-  const tick = () => { void birthdays(sql); void taskDigest(sql); void taskReminders(sql); void newTaskDms(sql) }
+  const tick = () => { void birthdays(sql); void taskDigest(sql); void weekResults(sql); void taskReminders(sql); void newTaskDms(sql) }
   setInterval(tick, 60_000)
   tick()
   console.log(`[tasks] vazifalar hisoboti yoqildi (har kuni ${HOUR}:00) va muddat eslatmalari`)

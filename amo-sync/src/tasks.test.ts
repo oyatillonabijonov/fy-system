@@ -53,9 +53,10 @@ test("reminder message: heading per kind, owner mentioned, event › section", (
     { row, kind: "late" },
     { row: { ...row, id: "2", title: "Video meet", due: "2026-09-30", time: "15:00:00", telegram: null, owner: "Hikmat aka", event: null, section: null }, kind: "soon" },
   ])
-  expect(msg).toBe(
+  expect(msg.replace(/\n<i>.*<\/i>/, "")).toBe(
     "🔴 <b>Muddati o'tgan</b>\n<blockquote>@jahongir\nResort &lt;to'lov&gt; · 28-sentyabr 14:00 · 2 kun kechikdi\nTog' safari 7.0 › Resort</blockquote>" +
-    "\n⏰ <b>Muddatga oz qoldi</b>\n<blockquote><b>Hikmat aka</b>\nVideo meet · bugun 15:00</blockquote>")
+    "\n⏰ <b>Muddatga oz qoldi</b>\n<blockquote><b>Hikmat aka</b>\nVideo meet · bugun 15:00</blockquote>" +
+    "\nBo'lgan bo'lsa, shu xabarga javob qilib «bo'ldim» deb yozing, o'zim yopib qo'yaman.")
 })
 
 test("a group tied to a project only hears about that project; other groups hear everything (083)", () => {
