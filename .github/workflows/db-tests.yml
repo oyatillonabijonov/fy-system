@@ -16,6 +16,7 @@ concurrency:
 
 env:
   IMAGE: public.ecr.aws/supabase/postgres:17.6.1.106
+  HUB_IMAGE: supabase/postgres:17.6.1.106
 
 jobs:
   sql:
@@ -23,8 +24,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      # public.ecr.aws caps anonymous downloads ("Data limit exceeded"): then the same tag from Docker Hub
       - name: Pull the test image
-        run: docker pull "$IMAGE"
+        run: docker pull "$IMAGE" || { docker pull "$HUB_IMAGE" && docker tag "$HUB_IMAGE" "$IMAGE"; }
       - name: SQL tests (each in its own clean database)
         run: supabase/tests/run.sh
 
@@ -34,6 +36,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+      # public.ecr.aws caps anonymous downloads ("Data limit exceeded"): then the same tag from Docker Hub
+      - name: Pull the test image
+        run: docker pull "$IMAGE" || { docker pull "$HUB_IMAGE" && docker tag "$HUB_IMAGE" "$IMAGE"; }
       - name: Throwaway stand
         run: |
           docker run -d --name stand -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=postgres "$IMAGE"
