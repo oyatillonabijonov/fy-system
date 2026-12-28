@@ -13,6 +13,7 @@
 
 import type { Sql } from "postgres"
 import { chatsFor, registerChat } from "./groups"
+import { doneJoke, FIVE_JOKE, NOW_JOKE } from "./humor"
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN ?? ""
 const GEMINI_KEY = process.env.GEMINI_API_KEY ?? ""
@@ -201,45 +202,138 @@ export function taskInput(text: string, replied: string | null): { text: string;
   return text ? { text, context: replied } : { text: replied?.trim() ?? "", context: null }
 }
 
-// "Bajardim" / "yakunlandi" / ✅ … — a question ("bajarildimi?") is not a report
-const DONE = /(^|[^\p{L}])(bajarildi|bajardim|bajarib bo'ldim|yakunlandi|yakunladim|tugadi|tugatdim|tayyor|qildim|done|готово|сделано|выполнено)([^\p{L}]|$)|✅/iu
-export const isDoneReply = (text: string): boolean => DONE.test(text) && !text.includes("?")
+// "Bo'ldim" / "qiboganman" / "done" / ✅ … as the team really writes: any apostrophe or none, Latin or Cyrillic.
+const CYR: Record<string, string> = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "yo", ж: "j", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "x", ц: "ts", ч: "ch", ш: "sh", щ: "sh", ъ: "", ы: "i", ь: "", э: "e", ю: "yu", я: "ya", ў: "o", қ: "q", ғ: "g", ҳ: "h" }
+const plain = (text: string) => text.toLowerCase().replace(/[а-яёўқғҳ]/g, (c) => CYR[c] ?? c).replace(/['`ʻʼ‘’]/g, "")
+const words = (text: string) => plain(text).match(/[\p{L}\p{N}]+/gu) ?? []
+
+// bo'ldi(m), bo'lgan(man), bo'ganman — also glued to the verb: qiboldim, qiboganman, qilibo'lganman
+const DONE_WORD = /^(?:(?:qi|bajari|tugati|yakunla)\w*)?bol?(?:dim?|gan(?:man|miz)?)$|^qil(?:di[mk]|indi|ingan|gan(?:man|miz)|vor?dim)$|^qivor?dim$|^bajar(?:di[mk]|ildi|ilgan|gan(?:man|miz))$|^yakunla(?:di[mk]|ndi|ngan|gan(?:man|miz))$|^tuga(?:di|gan|tdi[mk]|tildi|tilgan|tgan(?:man|miz))$|^(?:tayyor|done|gotovo|sdelal|sdelala|sdelano|vipolnil|vipolneno)$/
+// …but not when it's a "not yet", a promise or "enough!": tayyor emas, ertaga qilib bo'laman, bo'ldi qil
+const NOT_DONE = /^(?:emas|yoq|hali|ertaga|indinga|keyin|qachon|deyarli|yarmi|qisman|qil|bas|yetar|ne|net|bol(?:sa|sin|adi)|\w+(?:aman|yman|amiz|ymiz|yapman|yabman|yapmiz|yapti|yabdi|moqchiman|moqchimiz))$/
+const FILLER = /^(?:men|man|biz|buni|bunisi|shuni|uni|bu|shu|ham|aka|akalar|allaqachon|endi|bugun|kecha|ha|xa|hammasi|hammasini|vazifa|vazifani|ishni|ish|qilib|bajarib|tugatib|yakunlab|qib)$/
+
+/** Says the work is finished; a question ("bajarildimi?") isn't a report */
+export const isDoneReply = (text: string): boolean => {
+  if (text.includes("?")) return false
+  const w = words(text)
+  return !w.some((x) => NOT_DONE.test(x)) && (/[✅☑✔]/u.test(text) || w.some((x) => DONE_WORD.test(x)))
+}
+/** The same with nothing else said — the only kind read as a report when it isn't a reply to the bot */
+export const isDoneAlone = (text: string): boolean => isDoneReply(text) && words(text).every((x) => DONE_WORD.test(x) || FILLER.test(x))
+
+/** "Hozir qilaman" / a bare "hozir" */
+export const isNowReply = (text: string): boolean => {
+  const w = words(text)
+  return !text.includes("?") && w.some((x) => /^[hx]oz(?:ir|r)?(?:oq)?$/.test(x)) && (w.length === 1 || w.some((x) => /^\w+(?:aman|yman|amiz|ymiz)$/.test(x)))
+}
+/** One of our messages about tasks: a reminder, the report, a new task */
+const aboutTasks = (text: string | undefined) => /muddat|vazifa/i.test(text ?? "")
 
 /** The tasks a confirmation still carries — its "Bekor qilish" buttons hold their ids */
 export const taskIdsFrom = (markup: { inline_keyboard: Button[][] } | undefined): string[] =>
   (markup?.inline_keyboard ?? []).flat().map((b) => b.callback_data).filter((d): d is string => !!d?.startsWith("u:")).map((d) => d.slice(2))
 
-/** Fallback when Telegram leaves the buttons off a replied message: a one-task confirmation's 2nd line is the title */
-export const titleFrom = (text: string | undefined): string | null => {
-  const lines = (text ?? "").split("\n")
-  return lines[0]?.includes("Vazifa qo'shildi") && lines[1]?.trim() ? lines[1].trim() : null
+/** Whether one of our messages lists a task by this title: alone on its line, or followed by " · when" / " — who" */
+export const listsTask = (message: string, title: string): boolean => message.split("\n").some((line) => {
+  const at = line.indexOf(title)
+  return at >= 0 && !/\p{L}/u.test(line.slice(0, at)) && /^\s*($| · | — )/.test(line.slice(at + title.length))
+})
+
+const isConfirmation = (text: string) => /^(?:🎙[^]*\n)?✅ (?:\d+ ta v|V)azifa qo'shildi/u.test(text)
+
+interface Person { id: string; full_name: string; admin: boolean }
+interface OpenTask { id: string; title: string; mine: boolean }
+const findStaff = async (sql: Sql, username: string | undefined) => (await sql<Person[]>`
+  select id, full_name, role = 'admin' as admin from profiles
+  where coalesce(is_active, true) and ${handle(username)} <> '' and lower(ltrim(btrim(telegram), '@')) = ${handle(username)}`)[0]
+
+const PICK_MAX = 10   // buttons under "which one?"
+const RECENT = "2 hours"   // a bare "bo'ldim" answers a reminder at most this old
+
+/** Marks tasks done, answers with a joke and a way back */
+async function closeTasks(sql: Sql, msg: TgMessage, who: Person, ids: string[]): Promise<void> {
+  const day = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10)
+  const done = await sql<{ id: string; title: string; early: boolean | null }[]>`
+    update tasks set status = 'done', completed_by = ${who.id} where id in ${sql(ids)} and status <> 'done'
+    returning id, title, (due_date + coalesce(due_time, '23:59')) > (now() at time zone 'Asia/Tashkent') as early`
+  if (!done.length) return void (await reply(msg, "Bu vazifa tizimda allaqachon bajarilgan yoki o'chirilgan."))
+  const [{ today }] = await sql<{ today: number }[]>`
+    select count(*)::int as today from tasks where status = 'done' and completed_by = ${who.id}
+      and (completed_at at time zone 'Asia/Tashkent')::date = ${day}::date`
+  const joke = today >= 5 && today - done.length < 5 ? FIVE_JOKE : doneJoke(esc(who.full_name.split(" ")[0]), done[0].early, day, done[0].title)
+  await reply(msg, `✅ <b>Bajarildi deb belgilandi</b>\n${done.map((t) => esc(t.title)).join("\n")}${joke ? `\n\n<i>${joke}</i>` : ""}`,
+    done.map((t, i) => [{ text: done.length === 1 ? "↩️ Hali bajarilmagan" : `↩️ ${i + 1}-si hali bajarilmagan`, callback_data: `tu:${t.id}` }]))
+  console.log(`[taskbot] ${who.full_name}: bajarildi — ${done.map((t) => t.title).join(", ")}`)
 }
 
-/** A "bajarildi" reply to our "Vazifa qo'shildi" message marks its task(s) done in the system */
-async function markDone(sql: Sql, msg: TgMessage, confirmationMsg: TgMessage): Promise<void> {
-  let ids = taskIdsFrom(confirmationMsg.reply_markup)
-  const title = ids.length ? null : titleFrom(confirmationMsg.text)
-  if (title) ids = (await sql<{ id: string }[]>`select id from tasks where title = ${title} and status <> 'done' order by created_at desc limit 1`).map((r) => r.id)
-  if (!ids.length) return   // not a task confirmation, or every task in it was cancelled
-  if (!(await chatsFor(sql, "task_bot")).includes(String(msg.chat.id))) return
-  const [who] = await sql<{ id: string }[]>`
-    select id from profiles where coalesce(is_active, true) and lower(ltrim(btrim(telegram), '@')) = ${handle(msg.from?.username)}`
+/** Several tasks fit: one button each (callback td:, handleTaskDone) */
+const askWhich = (msg: TgMessage, tasks: OpenTask[]) =>
+  reply(msg, `👏 Zo'r! Qaysi biri bo'ldi?${tasks.length > PICK_MAX ? `\n<i>Eng eski ${PICK_MAX} tasi ko'rsatildi.</i>` : ""}`,
+    tasks.slice(0, PICK_MAX).map((t) => [{ text: `✅ ${t.title.length > 55 ? `${t.title.slice(0, 54)}…` : t.title}`, callback_data: `td:${t.id}` }]))
+
+/** "Bo'ldim" in reply to any of our messages that name tasks: a new task, a reminder, the morning report.
+ *  One task fits → closed; several → asked. A reminder's task is closed by its people or an admin; a just-added one by any staff. */
+async function doneByReply(sql: Sql, msg: TgMessage, ours: TgMessage): Promise<void> {
+  const text = ours.text ?? ""
+  const fresh = isConfirmation(text)
+  const ids = taskIdsFrom(ours.reply_markup)
+  const who = await findStaff(sql, msg.from?.username)
+  const found = ids.length ? [] : (await sql<(OpenTask & { status: string })[]>`
+    select t.id, t.title, t.status, exists(select 1 from task_assignees a where a.task_id = t.id and a.staff_id = ${who?.id ?? null}) as mine
+    from tasks t where btrim(t.title) <> '' and position(btrim(t.title) in ${text}) > 0
+    order by t.due_date nulls last, t.created_at desc`).filter((t) => listsTask(text, t.title.trim()))
+  if (!ids.length && !found.length) return   // not about a task, or every task in it was deleted
   if (!who) return void (await reply(msg, "Sizni tizimda topa olmadim. Sozlamalar → Profilim'da Telegram username'ingizni kiriting."))
-  const done = await sql<{ title: string }[]>`update tasks set status = 'done', completed_by = ${who.id} where id in ${sql(ids)} and status <> 'done' returning title`
-  await reply(msg, done.length
-    ? `✅ <b>Bajarildi deb belgilandi</b>\n${done.map((t) => esc(t.title)).join("\n")}`
-    : "Bu vazifa tizimda allaqachon bajarilgan yoki o'chirilgan.")
-  console.log(`[taskbot] bajarildi: ${done.map((t) => t.title).join(", ")}`)
+  if (ids.length) return closeTasks(sql, msg, who, ids)
+
+  const open = found.filter((t) => t.status === "todo" || t.status === "in_progress")
+  if (!open.length) return void (await reply(msg, "Bu vazifa tizimda allaqachon yopilgan 👌"))
+  if (fresh) return closeTasks(sql, msg, who, [...new Map([...open].reverse().map((t) => [t.title, t.id])).values()])
+  const mine = open.filter((t) => t.mine)
+  const fit = mine.length ? mine : who.admin ? open : []
+  if (!fit.length) return void (await reply(msg, "Bu vazifa sizga biriktirilmagan. Uni mas'uli yoki admin yopadi."))
+  if (fit.length === 1) return closeTasks(sql, msg, who, [fit[0].id])
+  await askWhich(msg, fit)
 }
 
-async function handleMessage(sql: Sql, msg: TgMessage, botUsername: string): Promise<void> {
+/** A bare "bo'ldim", not a reply: the author's own task(s) reminded about in the last two hours.
+ *  In the private chat, with no such reminder, it asks which of the due ones; in a group it stays quiet. */
+async function doneAlone(sql: Sql, msg: TgMessage, isPrivate: boolean): Promise<void> {
+  const who = await findStaff(sql, msg.from?.username)
+  if (!who) return
+  const recent = await sql<OpenTask[]>`
+    select t.id, t.title, true as mine from tasks t join task_assignees a on a.task_id = t.id and a.staff_id = ${who.id}
+    where t.status in ('todo', 'in_progress')
+      and exists (select 1 from task_reminders r where r.task_id = t.id and r.sent_at > now() - ${RECENT}::interval)
+    order by t.due_date, t.due_time`
+  if (recent.length === 1) return closeTasks(sql, msg, who, [recent[0].id])
+  if (recent.length) return void (await askWhich(msg, recent))
+  if (!isPrivate) return
+  const due = await sql<OpenTask[]>`
+    select t.id, t.title, true as mine from tasks t join task_assignees a on a.task_id = t.id and a.staff_id = ${who.id}
+    where t.status in ('todo', 'in_progress') and t.due_date <= (now() at time zone 'Asia/Tashkent')::date
+    order by t.due_date, t.due_time nulls last`
+  if (due.length) await askWhich(msg, due)
+  else await reply(msg, "Muddati kelgan ochiq vazifangiz yo'q. Bemalol dam oling 😎")
+}
+
+/** Groups that hear about tasks at all — a "bo'ldim" there is for us */
+const taskChats = async (sql: Sql) =>
+  (await Promise.all((["task_bot", "task_reminders", "task_digest"] as const).map((r) => chatsFor(sql, r)))).flat()
+
+export async function handleMessage(sql: Sql, msg: TgMessage, botUsername: string): Promise<void> {
   const raw = (msg.text ?? msg.caption ?? "").trim()
   const replied = msg.reply_to_message
-  if (replied?.from?.username?.toLowerCase() === botUsername.toLowerCase() && taskText(raw, botUsername) === null && isDoneReply(raw)) {
-    return markDone(sql, msg, replied)
-  }
   const asked = taskText(raw, botUsername)
-  if (asked === null) return
+  if (asked === null) {
+    const toUs = replied?.from?.username?.toLowerCase() === botUsername.toLowerCase()
+    const now = toUs && isNowReply(raw) && aboutTasks(replied?.text)
+    if (!now && !(toUs ? isDoneReply(raw) : !replied && isDoneAlone(raw))) return
+    if (!(await taskChats(sql)).includes(String(msg.chat.id))) return
+    if (now) return void (await reply(msg, NOW_JOKE))
+    return toUs ? doneByReply(sql, msg, replied!) : doneAlone(sql, msg, false)
+  }
   const { text, context } = taskInput(asked, msg.reply_to_message?.text ?? msg.reply_to_message?.caption ?? null)
   // A bare "/task" in reply to a voice note: the model listens to it
   const voice = text ? null : voiceOf(msg.reply_to_message)
@@ -362,11 +456,14 @@ const DM_UNKNOWN = "Sizni tizimda topa olmadim. Platformada Profilim'ga Telegram
 const DM_DENIED = "Javobsiz qo'ng'iroqlar xabari faqat sotuvchilar va adminlar uchun."
 const DM_TASKS = "📋 Sizga biriktirilgan vazifalar (yangi vazifa va muddat eslatmalari) shu yerga keladi."
 
-async function handlePrivate(sql: Sql, msg: TgMessage): Promise<void> {
+export async function handlePrivate(sql: Sql, msg: TgMessage): Promise<void> {
   const p = await findDmPerson(sql, msg.from?.username)
   if (!p) return void (await reply(msg, DM_UNKNOWN))
   // every staff member may open it for their tasks (116); the missed-call switch is only for sellers and admins
   await sql`update profiles set telegram_chat_id = ${msg.chat.id} where id = ${p.id}`
+  const said = (msg.text ?? "").trim()
+  if (isNowReply(said) && aboutTasks(msg.reply_to_message?.text)) return void (await reply(msg, NOW_JOKE))
+  if (isDoneReply(said)) return msg.reply_to_message?.text ? doneByReply(sql, msg, msg.reply_to_message) : doneAlone(sql, msg, true)
   if (!p.allowed) return void (await reply(msg, `Salom, ${esc(p.full_name.split(" ")[0])}.\n\n${DM_TASKS}`))
   const s = dmStatus(p.full_name, p.missed_dm)
   await reply(msg, s.text, s.buttons)
@@ -383,8 +480,29 @@ async function handleDmToggle(sql: Sql, cb: TgCallback & { message: TgMessage })
   console.log(`[taskbot] ${p.full_name}: javobsiz qo'ng'iroq xabari ${on ? "yoqildi" : "o'chirildi"}`)
 }
 
-/** "✅ Bajarildi" under a task's private message (tasks.ts): any person on the task (or an admin) closes it for everyone */
-async function handleTaskDone(sql: Sql, cb: TgCallback & { message: TgMessage }): Promise<void> {
+/** "↩️ Hali bajarilmagan" under "Bajarildi deb belgilandi": opens the task again */
+export async function handleTaskUndo(sql: Sql, cb: TgCallback & { message: TgMessage }): Promise<void> {
+  const id = cb.data!.slice(3)
+  const answer = (text: string, alert = false) => tg("answerCallbackQuery", { callback_query_id: cb.id, text, show_alert: alert })
+  const who = await findStaff(sql, cb.from.username)
+  if (!who) return void (await answer(DM_UNKNOWN, true))
+  const [t] = await sql<{ title: string; may: boolean }[]>`
+    select t.title, coalesce(t.completed_by = ${who.id}, false) or exists(select 1 from task_assignees a where a.task_id = t.id and a.staff_id = ${who.id}) as may
+    from tasks t where t.id = ${id}`
+  if (!t) return void (await answer("Bu vazifa o'chirilgan"))
+  if (!t.may && !who.admin) return void (await answer("Faqat shu vazifaning mas'ullari yoki admin qaytara oladi", true))
+  const [opened] = await sql`update tasks set status = 'todo' where id = ${id} and status = 'done' returning id`
+  await tg("editMessageText", { chat_id: cb.message.chat.id, message_id: cb.message.message_id, parse_mode: "HTML", disable_web_page_preview: true,
+    text: `${esc(cb.message.text ?? "")}\n\n↩️ ${esc(t.title)} — yana ochiq`, reply_markup: { inline_keyboard: without(cb) } })
+  await answer(opened ? "Vazifa yana ochildi" : "O'zgarmadi")
+}
+
+/** The message's buttons minus the row just pressed — the other tasks' buttons stay */
+const without = (cb: TgCallback & { message: TgMessage }): Button[][] =>
+  (cb.message.reply_markup?.inline_keyboard ?? []).filter((row) => !row.some((b) => b.callback_data === cb.data))
+
+/** "✅ Bajarildi" under a task's private message (tasks.ts) or "Qaysi biri bo'ldi?" (askWhich): any person on the task (or an admin) closes it for everyone */
+export async function handleTaskDone(sql: Sql, cb: TgCallback & { message: TgMessage }): Promise<void> {
   const id = cb.data!.slice(3)
   const answer = (text: string, alert = false) => tg("answerCallbackQuery", { callback_query_id: cb.id, text, show_alert: alert })
   const [p] = await sql<{ id: string; full_name: string; admin: boolean }[]>`
@@ -399,8 +517,9 @@ async function handleTaskDone(sql: Sql, cb: TgCallback & { message: TgMessage })
   const [done] = await sql<{ title: string }[]>`
     update tasks set status = 'done', completed_by = ${p.id} where id = ${id} and status in ('todo', 'in_progress') returning title`
   const line = done ? `✅ <b>Bajarildi</b> — ${esc(p.full_name)}` : t.status === "done" ? `✅ Allaqachon bajarilgan${t.by ? ` — ${esc(t.by)}` : ""}` : "Bu vazifa yopilgan"
+  const kept = without(cb)
   await tg("editMessageText", { chat_id: cb.message.chat.id, message_id: cb.message.message_id, parse_mode: "HTML", disable_web_page_preview: true,
-    text: `${esc(cb.message.text ?? "")}\n\n${line}`, reply_markup: { inline_keyboard: [] } })
+    text: `${esc(cb.message.text ?? "")}\n\n${kept.length ? `${esc(t.title)}: ` : ""}${line}`, reply_markup: { inline_keyboard: kept } })
   await answer(done ? "Bajarildi — hamma mas'ullarda yopildi" : "O'zgarmadi")
   if (done) console.log(`[taskbot] ${p.full_name}: bajarildi — ${done.title}`)
 }
@@ -441,6 +560,8 @@ export async function startTaskBot(sql: Sql): Promise<void> {
               else await handleMessage(sql, u.message, me.username)
             } else if (u.callback_query?.data?.startsWith("td:") && u.callback_query.message) {
               await handleTaskDone(sql, { ...u.callback_query, message: u.callback_query.message })
+            } else if (u.callback_query?.data?.startsWith("tu:") && u.callback_query.message) {
+              await handleTaskUndo(sql, { ...u.callback_query, message: u.callback_query.message })
             } else if (u.callback_query?.data?.startsWith("dm:") && u.callback_query.message) {
               await handleDmToggle(sql, { ...u.callback_query, message: u.callback_query.message })
             } else if (u.callback_query) await handleCallback(sql, u.callback_query)

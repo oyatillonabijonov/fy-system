@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { resolveTasks, confirmation, buildPrompt, taskText, taskInput, isDoneReply, taskIdsFrom, titleFrom, voiceOf } from "./taskbot"
+import { resolveTasks, confirmation, buildPrompt, taskText, taskInput, isDoneReply, isDoneAlone, isNowReply, taskIdsFrom, listsTask, voiceOf } from "./taskbot"
 
 const staff = [
   { id: "s1", full_name: "Jahongir Qahramonov", telegram: "@Jahongir_Qahramonov", role: "xodim" },
@@ -90,9 +90,21 @@ test("a bare /task in reply to a message takes that message as the task; with te
   expect(taskInput("", null)).toEqual({ text: "", context: null })
 })
 
-test("'bajarildi'-style replies are recognised; other replies aren't", () => {
-  for (const t of ["Vazifa yakunlandi", "bajardim", "Bajarildi ✅", "tayyor", "✅", "done", "Готово"]) expect(isDoneReply(t)).toBe(true)
-  for (const t of ["qachon bajariladi?", "ertaga qilaman", "rahmat", ""]) expect(isDoneReply(t)).toBe(false)
+test("reports as the team writes them are recognised; promises, refusals and questions aren't", () => {
+  for (const t of ["Vazifa yakunlandi", "bajardim", "Bajarildi ✅", "tayyor", "✅", "done", "Done", "Готово", "Bo'ldim", "bo‘lganman", "boldi", "Qiboganman😅",
+    "qilib bo'ldim", "bo'ganman aka", "Бўлдим", "қилиб бўлганман", "сделал", "qilingan", "qildim"]) expect([t, isDoneReply(t)]).toEqual([t, true])
+  for (const t of ["qachon bajariladi?", "ertaga qilaman", "rahmat", "", "bo'ldimi", "bo'ldimi?", "tayyor emas", "hali bo'lgani yo'q", "bo'lmadi", "bo'ladi", "Bo'pti",
+    "Bolishi bn otaman", "bo'ldi, ertaga qilib qo'yaman", "bo'ldi qil", "tayyor bo'lsa aytaman", "qilyapman", "не готово"]) expect([t, isDoneReply(t)]).toEqual([t, false])
+})
+
+test("without a reply only a bare report counts", () => {
+  for (const t of ["bo'ldim", "Bo'lganman", "men buni qilib bo'ldim", "qiboganman 😅"]) expect([t, isDoneAlone(t)]).toEqual([t, true])
+  for (const t of ["5 ta bo'ldi", "rasm tayyor", "ovqat tayyor bo'ldi", "Man keldim"]) expect([t, isDoneAlone(t)]).toEqual([t, false])
+})
+
+test("'hozir qilaman' is noticed; a done report or another 'hozir' isn't", () => {
+  for (const t of ["Hozir qilaman", "hoz qivoraman", "xozir", "Ҳозир қиламан"]) expect([t, isNowReply(t)]).toEqual([t, true])
+  for (const t of ["hozir bo'ldi", "hozir bandman", "hozirmi?", "ertaga qilaman"]) expect([t, isNowReply(t)]).toEqual([t, false])
 })
 
 test("task ids come from the confirmation's undo buttons", () => {
@@ -100,9 +112,12 @@ test("task ids come from the confirmation's undo buttons", () => {
   expect(taskIdsFrom(undefined)).toEqual([])
 })
 
-test("without buttons, a one-task confirmation still names its task", () => {
-  expect(titleFrom("✅ Vazifa qo'shildi\nTelegram botni guruhga sozlash\n👤 @x · 📅 6-noyabr")).toBe("Telegram botni guruhga sozlash")
-  expect(titleFrom("✅ 2 ta vazifa qo'shildi\n\n1. A")).toBeNull()
+test("a task is found by its title in a reminder, the morning report and a confirmation — not inside another title", () => {
+  expect(listsTask("🔴 Muddati o'tgan\n@Nuriddin_PM\nPlan-fakt 2-qism: dekabr · 22-dekabr 12:00 · 6 kun kechikdi", "Plan-fakt 2-qism: dekabr")).toBe(true)
+  expect(listsTask("Bugun e'tibor (2)\n@x\n🔴 CRM shakllantirish · 9 kun kechikdi", "CRM shakllantirish")).toBe(true)
+  expect(listsTask("Bugun e'tibor (2)\n@x\n🔴 CRM shakllantirish · 9 kun kechikdi", "CRM")).toBe(false)
+  expect(listsTask("Bugun e'tibor (2)\n@x\n🔴 Yangi CRM · bugun", "CRM")).toBe(false)
+  expect(listsTask("✅ 2 ta vazifa qo'shildi\n\n1. Banner\n👤 @x", "Banner")).toBe(true)
 })
 
 test("a voice or audio file is found on a message; text messages have none", () => {
